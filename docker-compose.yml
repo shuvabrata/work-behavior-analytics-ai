@@ -122,6 +122,10 @@ services:
       # Only the user_defined/ subtree is mounted so the system catalog stays
       # baked in the image and is refreshed on every image update.
       - catalog_user_defined:/app/queries_catalog/user_defined
+      # Persist the rendered agent catalog prompt block. It is an inspectable
+      # byproduct only — the API never reads it back — but keeping it on a named
+      # volume makes it survive container recreation.
+      - agent_data:/app/data
     networks:
       - wba-ai-network
     healthcheck:
@@ -419,3 +423,4 @@ volumes:
   neo4j_plugins:
   rabbitmq_data:
   catalog_user_defined:
+  agent_data:

@@ -133,3 +133,91 @@ def test_langchain_path_returns_none_for_empty_cypher(monkeypatch):
 
     assert result is None
     execute_spy.assert_not_called()
+
+
+def _capture_langchain_prompt(monkeypatch):
+    """Run the LangChain path and return the ``cypher_prompt`` it built.
+
+    The captured ``PromptTemplate`` is the real object the chain would use, so a
+    test can ``.format()`` it to exercise brace parsing for real.
+    """
+    monkeypatch.setattr(settings, "FF_NEO4J_USE_PROVIDER_PIPELINE", False)
+    monkeypatch.setattr(neo4j_chain, "get_neo4j_graph", lambda: _FakeGraph())
+
+    captured: dict = {}
+
+    def capture_from_llm(**kwargs):
+        captured["cypher_prompt"] = kwargs["cypher_prompt"]
+        return _make_fake_chain("MATCH (n) RETURN n LIMIT 1")
+
+    monkeypatch.setattr(neo4j_chain.GraphCypherQAChain, "from_llm", capture_from_llm)
+    monkeypatch.setattr(neo4j_chain, "validate_read_only_query", lambda _q: True)
+    monkeypatch.setattr(neo4j_chain, "execute_cypher_query", lambda *_a, **_kw: [])
+
+    provider = MagicMock()
+    provider.name = "openai"
+    provider.default_model = "gpt-4"
+    neo4j_chain.query_neo4j_with_chain("List people", provider=provider)
+    return captured["cypher_prompt"]
+
+
+def test_langchain_prompt_constructs_and_formats_with_catalog_braces(monkeypatch):
+    """The real template must format without raising and keep catalog braces."""
+    cypher_prompt = _capture_langchain_prompt(monkeypatch)
+
+    assert cypher_prompt.input_variables == ["question", "schema"]
+    rendered = cypher_prompt.format(schema="S", question="Q")
+
+    assert "{id: $person_id}" in rendered
+    assert "{{id:" not in rendered
+
+
+def test_langchain_prompt_block_appears_once(monkeypatch):
+    """The catalog block must reach the model exactly once."""
+    cypher_prompt = _capture_langchain_prompt(monkeypatch)
+    rendered = cypher_prompt.format(schema="S", question="Q")
+
+    assert rendered.count("### github/hotspot_files — Hotspot Files") == 1
+
+
+def test_catalog_braces_never_become_input_variables(monkeypatch):
+    """No catalog ``{...}`` may register as a template field."""
+    cypher_prompt = _capture_langchain_prompt(monkeypatch)
+
+    assert cypher_prompt.input_variables == ["question", "schema"]
+
+
+def test_schema_prompt_excludes_the_catalog_block():
+    """The static constant must not carry catalog Cypher."""
+    assert "### github/hotspot_files" not in neo4j_chain.NEO4J_SCHEMA_PROMPT
+    assert "```cypher" not in neo4j_chain.NEO4J_SCHEMA_PROMPT
+
+
+def test_schema_prompt_states_no_stray_braces():
+    """No literal brace may register as a template field (the LangChain trap).
+
+    A single `{id: $x}` in the rules prose self-registers as the field `id` and
+    raises KeyError at format time on the default path, so guard the constant's
+    field set rather than trusting the file's brace style.
+    """
+    from langchain_core.prompts import PromptTemplate
+
+    template = PromptTemplate(
+        input_variables=["schema", "question"],
+        template=f"{neo4j_chain.NEO4J_SCHEMA_PROMPT}\n{{schema}}\n{{question}}",
+    )
+
+    assert template.input_variables == ["question", "schema"]
+
+
+def test_schema_prompt_defines_the_wba_id():
+    """The prompt must say what a WBA id *is*, not only how to parameterise one.
+
+    The `$`-parameter rule is unusable without the definition, and the definition
+    is what stops the model constructing an id by guessing.
+    """
+    prompt = neo4j_chain.NEO4J_SCHEMA_PROMPT
+
+    assert "WBA id" in prompt
+    assert "source::entity_type::raw_id" in prompt
+    assert "github::Person::alice" in prompt

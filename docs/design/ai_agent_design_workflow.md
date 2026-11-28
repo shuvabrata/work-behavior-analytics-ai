@@ -130,6 +130,64 @@ flowchart TD
     Neo4j --> Envelope([Envelope: Neo4j context])
 ```
 
+#### Cypher prompt inputs
+
+The Cypher-generation prompt is assembled from two separate inputs, a static rules
+document and a rendered reference block. The split matters: the rules prose is
+interpolated into a LangChain `PromptTemplate` on the default path, so it must
+contain no literal braces outside the doubled `{{...}}` form, while the reference
+block is bound as a partial variable precisely because its Cypher is full of
+braces that `PromptTemplate` would otherwise read as template fields.
+
+**Static rules** live in a Markdown file loaded once at import. The file states the
+read-only requirement, the partial-match rule with its enumerated-property
+exceptions, the WBA-id rule for `$` parameters, and the business context. It is
+loaded from disk, not embedded in code, so prompt wording can change without a
+code change.
+
+**The reference block** is a rendering of every query in the query catalog,
+produced by the chain's `catalog_context` module. The catalog holds
+review-validated, read-only-verified Cypher, and exposing it to the model means
+questions the catalog already answers are answered with a query the graph team
+validated rather than a freshly generated approximation.
+
+The block carries, per query: the catalog id and name, the summary, the parameter
+list, the `**What it is:**` sentence from the description, and the tabular Cypher
+in a fenced block. Design choices worth knowing:
+
+- **Tabular variants only.** Every catalog query has a tabular variant, and the
+  graph variants are near-mechanical `MATCH p=... RETURN p` projections of them.
+  Graph-only queries (the `schema/` namespace's `db.schema.visualization()`) are
+  skipped.
+- **All queries, regardless of status.** Most catalog entries are `draft`, and
+  draft is a review-workflow label, not a quality signal — filtering on it would
+  remove nearly every person, repository and issue query.
+- **No retrieval selector.** The full block is always present. There is no
+  embedding search, no per-question subsetting, and no second LLM call to choose
+  which queries to include.
+- **Deterministic output.** The block is byte-identical for identical catalog
+  input — no timestamps and no per-request values — so it occupies the stable
+  prefix of the prompt and stays cacheable.
+
+**Caching and invalidation** are keyed on a fingerprint of every catalog file's
+path, mtime and size, the same fingerprint the catalog loader uses for its parsed
+cache. The rendered block is held in a module global and re-rendered only when
+that fingerprint changes, so an operator editing a catalog file, an admin saving
+an override through the catalog API, or a restore from backup is picked up on the
+next request with no explicit invalidation hook. The API runs a single uvicorn
+process, so a module global is coherent.
+
+Startup renders the block best-effort: a malformed catalog logs a warning and
+leaves the global unset rather than blocking boot, and the next request rebuilds
+it. The rendered text is also written to a file in the container's data directory
+as an inspectable byproduct. That file is never read on the request path — the
+module global is authoritative, and editing the file changes nothing.
+
+Because every catalog query is now a prompt example, catalog quality is prompt
+quality: a query added to the catalog may be imitated by the model. New
+parameterized queries must use WBA ids, and text-property matching must use
+`CONTAINS`.
+
 ### Elasticsearch Chain
 
 Fires for **search and discovery** intent — find, list, filter, or look up entities by keyword, name, identifier, status, priority, or date range. It does **not** fire for graph traversal or relationship queries; those are handled by Neo4j.

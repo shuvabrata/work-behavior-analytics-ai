@@ -7,6 +7,7 @@ from uuid import uuid4
 import aio_pika
 from fastapi import Depends, FastAPI, Request, Response
 
+from api.ai_agent.chains.catalog_context import build_catalog_context
 from api.api import endpoints
 from api.api.activity.v1.router import router as activity_v1_router
 from api.api.admin_users.v1.router import router as admin_users_v1_router
@@ -79,6 +80,19 @@ async def lifespan(_app_instance: FastAPI) -> AsyncGenerator[None, None]:
         logger.warning(
             "[Startup] Failed to load runtime settings from DB — "
             "using env/default values",
+            exc_info=True,
+        )
+
+    # 1.2 Warm the agent query catalog reference block. Best-effort: a malformed
+    # catalog must not become a hard boot dependency, and the module global
+    # self-heals on the first request.
+    try:
+        build_catalog_context()
+        logger.info("[Startup] Agent query catalog reference block rendered")
+    except Exception:  # pylint: disable=broad-except
+        logger.warning(
+            "[Startup] Failed to render the agent query catalog reference block "
+            "— will retry on first request",
             exc_info=True,
         )
 

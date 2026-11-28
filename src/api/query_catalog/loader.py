@@ -57,7 +57,7 @@ def clear_catalog_cache() -> None:
         _CATALOG_CACHE.clear()
 
 
-def _catalog_fingerprint(base_dir: Path) -> tuple[tuple[str, int, int], ...]:
+def catalog_fingerprint(base_dir: Path) -> tuple[tuple[str, int, int], ...]:
     """Return a cheap fingerprint of every file that affects a catalog load.
 
     One ``stat`` per catalog file (~140 in the shipped catalog, ~1-2 ms) versus
@@ -176,7 +176,7 @@ def load_catalog(
     """Load all catalog query YAML files as normalized query definitions.
 
     Results are cached and reused while the catalog's files are unchanged
-    (see ``_catalog_fingerprint``). The returned list is a fresh list on every
+    (see ``catalog_fingerprint``). The returned list is a fresh list on every
     call, but the ``CatalogQuery`` objects inside it are shared — treat them as
     read-only.
 
@@ -195,7 +195,7 @@ def load_catalog(
     """
     base_dir = (Path(catalog_dir) if catalog_dir is not None else get_default_catalog_dir()).resolve()
     key = (str(base_dir), validate_cypher, include_user_overrides)
-    fingerprint = _catalog_fingerprint(base_dir)
+    fingerprint = catalog_fingerprint(base_dir)
 
     with _CATALOG_CACHE_LOCK:
         cached = _CATALOG_CACHE.get(key)

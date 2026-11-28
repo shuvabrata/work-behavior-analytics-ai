@@ -14,10 +14,11 @@ Plan files for completed work are removed as they land — that is this director
 | 011 | Drop the dead `connectors.enabled` column | P3 | S | — | DONE — code, migration and design doc all landed; all gates green |
 | 012 | One table standard — builder, CSS, and per-page migration | P2 | M | — | DONE — gates 1-4 and 6-8 confirmed; step 5 **intentionally dropped** — operator rejected the key/value layout, panels keep their renderer and `key_value_table` was removed; design doc landed |
 | 014 | Rename the `app` package to `api` | P3 | M | — | DONE — `src/app` → `src/api`; all 4 steps green (mypy 343 files, pylint 10.00/10, bandit 0 High, spec unchanged); changes uncommitted on `feature/refactor_app_to_api` |
+| 015 | Give the Neo4j agent a rendered reference catalog of tested Cypher queries | P2 | M | — | DONE — all 8 steps complete and reviewed; all four CI gates green (2797 unit passed, mypy 344 files, pylint 10.00/10, bandit 0 High). Safe-to-apply design: 19 decisions (17 = doubled braces in the rules prose, since single braces break the default LangChain path with a `KeyError`; 18 = the WBA id is defined in the prompt; 19 = block renders parameter `name` only). Injects all 140 catalog queries (~21.9k chars, tabular only) into both Cypher-generation paths, fingerprint-invalidated, deletes the dead `neo4j_prompt.md`. Changes uncommitted on `feature/prompt-improvement` |
 
 ## Dependency notes
 
-None — 010, 011, 012 and 014 are self-contained.
+None — 010, 011, 012, 014 and 015 are self-contained.
 
 ## Findings considered and rejected
 

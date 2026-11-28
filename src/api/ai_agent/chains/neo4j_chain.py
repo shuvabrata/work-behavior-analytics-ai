@@ -13,6 +13,7 @@ from langchain_openai import ChatOpenAI
 from langchain_core.prompts import PromptTemplate
 
 from common.logger import logger
+from api.ai_agent.chains.catalog_context import build_catalog_context
 from api.ai_agent.providers import get_provider
 from api.api.graph.v1.query import execute_cypher_query, validate_read_only_query
 from api.runtime_settings import runtime_settings
@@ -36,6 +37,26 @@ def load_neo4j_prompt() -> str:
 
 # Load Neo4j prompt/schema
 NEO4J_SCHEMA_PROMPT = load_neo4j_prompt()
+
+
+# Task intro that names the catalog reference block and instructs reuse first.
+# It is interpolated into both prompt paths, so it must contain no literal
+# braces: the LangChain path scans it as template syntax (see NEO4J_SCHEMA_PROMPT).
+NEO4J_CATALOG_TASK_INTRO = """You are a Neo4j expert. Generate one read-only Cypher query.
+
+The reference catalog below lists tested, review-validated queries drawn from
+this graph's own query catalog. Reuse the closest catalog query first — adapt
+it to the question rather than writing a query from scratch. Only write an
+original query when no catalog entry fits."""
+
+
+def _build_catalog_block() -> str:
+    """Return the rendered catalog reference block, tolerating render failure."""
+    try:
+        return build_catalog_context()
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.warning(f"Could not render the query catalog reference block: {exc}")
+        return ""
 
 
 def get_neo4j_graph() -> Any:
@@ -122,12 +143,16 @@ def _query_neo4j_with_provider_pipeline(
     """
     schema_snapshot = _build_schema_snapshot(graph)
     history_block = _format_history_block(conversation_history)
+    catalog_block = _build_catalog_block()
 
     cypher_instructions = f"""
-You are a Neo4j expert. Generate one read-only Cypher query.
+{NEO4J_CATALOG_TASK_INTRO}
 
 ## Auto-Introspected Schema
 {schema_snapshot}
+
+## Reference Catalog of Tested Queries
+{catalog_block}
 
 ## Domain Context & Guidelines
 {NEO4J_SCHEMA_PROMPT}
@@ -288,14 +313,20 @@ def query_neo4j_with_chain(
             openai_api_key=settings.OPENAI_API_KEY,  # type: ignore[call-arg]
         )
         
-        # Custom prompt template with domain context and schema
-        # The {schema} placeholder gets auto-filled with introspected schema from Neo4j
+        # Custom prompt template with domain context and schema.
+        # The {schema} placeholder gets auto-filled with introspected schema from Neo4j.
+        # The catalog block is bound as a partial variable rather than spliced into
+        # the template: its Cypher contains braces that PromptTemplate would otherwise
+        # parse as template fields.
         cypher_prompt = PromptTemplate(
             input_variables=["schema", "question"],
-            template=f"""You are a Neo4j expert. Generate a Cypher query for an enterprise software development graph database.
+            template=f"""{NEO4J_CATALOG_TASK_INTRO}
 
 ## Auto-Introspected Schema
 {{schema}}
+
+## Reference Catalog of Tested Queries
+{{catalog_block}}
 
 ## Domain Context & Guidelines
 {NEO4J_SCHEMA_PROMPT}
@@ -306,7 +337,7 @@ def query_neo4j_with_chain(
 Return ONLY the Cypher query, no explanation or markdown formatting.
 
 Cypher Query:"""
-        )
+        ).partial(catalog_block=_build_catalog_block())
         
         chain = GraphCypherQAChain.from_llm(
             llm=llm,

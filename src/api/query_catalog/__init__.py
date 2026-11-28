@@ -2,6 +2,7 @@
 
 from .loader import (
     CatalogLoadError,
+    catalog_fingerprint,
     clear_catalog_cache,
     get_catalog_query,
     get_default_catalog_dir,
@@ -23,6 +24,7 @@ __all__ = [
     "CatalogParameter",
     "CatalogQuery",
     "CatalogQueryWrite",
+    "catalog_fingerprint",
     "clear_catalog_cache",
     "get_catalog_query",
     "get_default_catalog_dir",

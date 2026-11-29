@@ -1,0 +1,1142 @@
+# Plan 016: Explain how a collaboration edge weight was calculated
+
+## Status
+
+IN PROGRESS — **Step 1 COMPLETE** (2026-11-29); Steps 2–4 not started. Two
+phases: the explain API (phase 1), then the UI that consumes it (phase 2). Phase
+2 depends on phase 1 landing.
+
+### Gate 1 record (2026-11-29)
+
+Step 1 landed in the working tree, uncommitted, on `feature/explain-edge`.
+
+- **1a** `LAYER_DAMPING` and `LAYER_UNITS` added to
+  `src/domain/collaboration/config.py`, keyed exactly by `LAYER_ORDER` (18/18/18).
+  Completeness pinned by two tests in `tests/test_collaboration_config.py`
+  (`set(LAYER_DAMPING) == set(LAYER_ORDER)`, same for `LAYER_UNITS`).
+- **1b** `collaboration_explain.cypher` written: 18 blocks in `LAYER_ORDER`
+  order, each reproducing the scoring query's `MATCH`/`WHERE`/canonicalisation
+  verbatim, plus the identical orientation-agnostic pair predicate,
+  `'<key>' AS layer`, the scoring query's exact count expression as
+  `evidence_count` (plain for layers 1/2/5, `DISTINCT` elsewhere), a
+  `collect(DISTINCT …)[0..$artifact_limit]` list, and
+  `count(DISTINCT …) AS artifacts_total`. `roles` present on the nine
+  directional layers only; `CASE` kinds for the polymorphic layers; the
+  github::/jira:: discriminators and the layer-3 suffix gate copied verbatim;
+  no damping in Cypher.
+- **1c** Reconciliation verified **independently by the reviewer** against live
+  Neo4j (5.26.33-community), not taken from the executor's report. Four pairs —
+  `herosjourney/leon1418` (183.849482), `stobrien89/smilkuri` (180.493061),
+  `bgospodarek/bot-dcapt` (118.958797), `sebpalmerio/DerekFrank` (108.493061) —
+  each `sum(sub_score)` matched the scoring query's
+  `total_collaboration_score` to within 1e-6.
+- **1c (divergent class)** The layer-2 divergence path was exercised on three
+  separately-chosen pairs, e.g. `wty-Bryant/sbiscigl`: `evidence_count=6`,
+  `artifacts_total=4`, and reconciliation still exact (27.493061 == 27.493061).
+  Measured live across the graph: 1312 pairs carry both review relations, of
+  which **29 diverge** — the plan's §2b "31 pairs" figure is wrong; the
+  divergence count (29) is correct.
+- **1d** The reconciliation invariant is recorded in the query file's header.
+- **Gates** on the changed files: `pytest tests/test_collaboration_config.py -q`
+  → 26 passed; `mypy` clean; `flake8` clean; `pylint` 10.00/10.
+- **Scope** `collaboration_score.cypher` is byte-identical (`git diff` empty).
+  No other in-scope file touched. Pre-existing `docker-compose.yml` and
+  `plans/README.md` changes untouched.
+- **Correction applied** The prior "31 pairs carry both relations" wording is
+  superseded by the measured 1312 pairs / 29 diverging. §2b has been corrected.
+
+## Why this matters
+
+A collaboration edge carries a single number — `total_collaboration_score` —
+produced by summing 18 weighted signal layers. Nothing in the product tells the
+user *why* that number is what it is. Two people can have a weight of 47 for
+completely different reasons: 400 shared files, or nine PR reviews and a Jira
+reporting loop. Today the UI shows the number and nothing else, so the number is
+unfalsifiable — a user cannot tell a real working relationship from an artefact
+of someone touching a lockfile, and cannot see which layer drove the score.
+
+This plan adds an explain endpoint that returns the full derivation of one pair's
+weight, and a modal that renders it, so any edge can be traced back to the
+specific Issues, Pull Requests, Files, Sprints and documents that produced it.
+
+## Decisions (settled with the operator)
+
+| # | Decision | Choice |
+|---|---|---|
+| 1 | Where the explanation comes from | A **separate** `collaboration_explain.cypher`. The scoring query stays byte-identical, so the graph's weights cannot change as a side effect. |
+| 2 | Endpoint input | The **full definitional config** plus the pair, so the breakdown reconciles with the weight the user is looking at. Response echoes the applied `config`. |
+| 3 | Payload shape | **One self-contained response**, every layer's artifacts inlined with a per-layer cap and `truncated` / `artifacts_total` markers. Deep-dive is client-side; no second round-trip. |
+| 4 | Pair narrowing | Pushed **into each block**, as a uniform predicate after canonicalisation, so the scan is bounded to two people's activity rather than the whole graph. |
+| 5 | Artifact envelope | `{kind, wba_id, label, roles}`. **No** `node {.*}`, no `props`. |
+| 6 | `label` source | `coalesce(artifact._display_name, artifact.id)` — the connector pipeline's injected display name, which is the same source the UI's `_resolve_display_name` prefers first. No move of UI code into `src/domain/`. |
+| 7 | Response schema | `person_a`, `person_b`, `total_weight`, `layers[]`, `gates`, `config`. All 18 layers always present, including zero-count ones. |
+| 8 | Per-layer fields | `key`, `label`, `enabled`, `weight`, `damping`, `unit`, `evidence_count`, `raw_score`, `sub_score`, `artifacts[]`, `artifacts_total`, `truncated`. |
+| 9 | Which gates the query applies | **Definitional only** — window, layer enablement, weights, file-suffix exclusion. `min_pair_score`, `exclude_bots` and `focus_id` are **accepted and reported, never bound**. |
+| 10 | UI placement | An **Explain link** in the edge details panel, rendered **below** the properties table (not inside it — see decision 13), opening a **modal**. |
+| 11 | Modal fetch | Link click → server callback → `api_client.get_json` → render. No eager fetch on edge selection. |
+| 12 | Deep dive | **Two levels**: summary (one row per layer, sorted by `sub_score` desc) → expand a row for its artifacts. Level 2 is already in the payload. |
+| 13 | Shared-component scoping | `build_element_properties_content` gains **`explain_edge_enabled: bool = False`** plus **`edge_action_prefix: str \| None = None`** (the link id is per-page prefixed, unlike `expand_node_enabled`'s single hardcoded id). Never keyed on data presence. |
+| 14 | Component location | The modal lives in **`src/ui/components/`**, because both collaboration page packages need it and a module inside one page package cannot be imported by the other. |
+| 15 | Client cache | **One entry**, keyed on `(pair, config)`, held in a `dcc.Store` for the modal's lifetime. Operator may strike this. |
+| 16 | Endpoint surface | `GET /api/v1/graph/collaboration-network/explain`, definitional params + pair + `artifact_limit`. No `min_pair_score` binding, no `focus_id`, no org-topology knobs, no `max_collaborators`. |
+| 17 | Orientation | The pair predicate is **orientation-agnostic** (see *Current state — the canonicalisation correction*). The response reports the canonical `(p1, p2)` the query returned. |
+| 18 | Id convention | Per-page prefix (`collab-explain-*` / `ego-explain-*`), matching `create_controls_bar("collab")` and `register_fullwidth_callback("collab")`. |
+| 19 | The layer-stitching refactor | **Out of scope here.** Deferred to plan 017, which lands after this one and is gated by the drift test this plan adds. |
+
+## Current state — verified findings
+
+Every claim below was checked against the working tree. Re-verify with the
+commands in *Commands you will need* before starting.
+
+### The scoring query, and what it throws away
+
+`src/api/analytics/collaboration/queries/collaboration_score.cypher` is 262 lines:
+18 `UNION ALL` blocks inside one `CALL () { … }`, then an outer stage.
+
+Each block has the same three-part shape — the shape the design doc calls the
+layer contract:
+
+```cypher
+MATCH <traversal>
+WHERE $include_<layer> AND <pair not self> AND <window gate>
+WITH CASE WHEN elementId(x) < elementId(y) THEN x ELSE y END AS p1,
+     CASE WHEN elementId(x) < elementId(y) THEN y ELSE x END AS p2,
+     <artifact>
+RETURN p1, p2, <count expr> * $weight_<layer> AS sub_score
+```
+
+**The artifact variable is discarded at the `RETURN`.** `work`, `f`, `s`, `doc`,
+`pr`, `entity` never leave Neo4j. There is therefore no way to explain a weight
+from the current response — the evidence does not cross the boundary.
+
+The outer stage only sums, then filters:
+
+```cypher
+WITH p1, p2, sum(sub_score) AS total_collaboration_score
+WHERE total_collaboration_score >= $min_pair_score
+  AND ($focus_id IS NULL OR p1.id = $focus_id OR p2.id = $focus_id)
+  AND (NOT $exclude_bots OR (NOT p1.name ENDS WITH '[bot]' AND NOT p2.name ENDS WITH '[bot]'))
+```
+
+This is why the gates split into two families (decision 9): the outer `WHERE`
+decides *which pairs appear*, not *what a pair is worth*. The window, the layer
+enablement, the weights and the file-suffix list all sit inside the blocks and
+therefore define the score.
+
+### The 18 layers, with their artifact, count expression, damping and unit
+
+This table is the reference for the explain query. `damping` and `unit` are
+**new** taxonomy data this plan adds (decision 8); `artifact` and `count` are
+read straight off the existing query.
+
+| # | Layer key | Artifact | Count expression | Damping | Unit | Directional |
+|---|---|---|---|---|---|---|
+| 1 | `reporter_assignee` | `Issue` | `count(work)` | raw | issues | yes — reporter / assignee |
+| 2 | `pr_reviews` | `PullRequest` | `count(pr)` | raw | pull requests | yes — reviewer / author |
+| 3 | `shared_file_commits` | `File` | `count(DISTINCT f)` | log | files | no |
+| 4 | `sprint_coworkers` | `Sprint` | `count(DISTINCT s)` | log | sprints | no |
+| 5 | `explicit_review_requests` | `PullRequest` | `count(pr)` | raw | pull requests | yes — reviewer / author |
+| 6 | `epic_overlap` | `Epic` | `count(DISTINCT e)` | log | epics | no |
+| 7 | `confluence_co_authorship` | `Page` \| `Blogpost` | `count(DISTINCT doc)` | log | documents | no |
+| 8 | `confluence_comment_engagement` | `Page` \| `Blogpost` | `count(DISTINCT doc)` | log | documents | yes — commenter / author |
+| 9 | `confluence_co_commenters` | `Page` \| `Blogpost` | `count(DISTINCT doc)` | log | documents | no |
+| 10 | `confluence_mentions` | `Page` \| `Blogpost` | `count(DISTINCT doc)` | log | documents | yes — author / mentioned |
+| 11 | `github_pr_comment_engagement` | `PullRequest` | `count(DISTINCT pr)` | log | pull requests | yes — commenter / author |
+| 12 | `github_pr_co_commenters` | `PullRequest` | `count(DISTINCT pr)` | log | pull requests | no |
+| 13 | `github_issue_comment_engagement` | `Issue` (`github::`) | `count(DISTINCT issue)` | log | issues | yes — commenter / author |
+| 14 | `github_issue_co_commenters` | `Issue` (`github::`) | `count(DISTINCT issue)` | log | issues | no |
+| 15 | `jira_issue_comment_engagement` | `Issue` (`jira::`) | `count(DISTINCT issue)` | log | issues | yes — commenter / author |
+| 16 | `jira_issue_co_commenters` | `Issue` (`jira::`) | `count(DISTINCT issue)` | log | issues | no |
+| 17 | `jira_epic_initiative_comment_engagement` | `Epic` \| `Initiative` (`jira::`) | `count(DISTINCT entity)` | log | epics | yes — commenter / author |
+| 18 | `jira_epic_initiative_co_commenters` | `Epic` \| `Initiative` (`jira::`) | `count(DISTINCT entity)` | log | epics | no |
+
+`artifact` and `count` **differ per layer** — this is why the explain query is 18
+hand-written blocks rather than a template, and why the deferred stitching
+refactor (plan 017) uses section markers rather than a parameterised generator.
+
+### The canonicalisation correction
+
+Decision 4 as originally discussed said the server would canonicalise the pair
+before binding. **It cannot.** The query orders the pair by `elementId`, which is
+a Neo4j-internal identity that no caller can compute from two `wba_id`s.
+
+The mechanism that actually works is an orientation-agnostic predicate, applied
+uniformly after the existing canonicalisation `WITH`:
+
+```cypher
+WITH p1, p2, work
+WHERE (p1.id = $person_a AND p2.id = $person_b)
+   OR (p1.id = $person_b AND p2.id = $person_a)
+```
+
+This is correct because the score is symmetric: `(p1, p2)` is an unordered pair.
+The response then reports `person_a` / `person_b` as the query returned them, so
+the caller sees the canonical orientation without having had to guess it.
+
+Note the graph's own edge id uses a *different* canonical order — `sorted((source,
+target))` over `wba_id` strings, in `algorithm.py`. The two orders disagree, and
+it does not matter: both are orderings of the same unordered pair.
+
+### `_display_name` is already on every artifact node
+
+Decision 6 rests on this, so it was verified rather than assumed.
+
+`GraphNode` in `src/connectors/neo4j_db/node_base.py` is the abstract base every
+node dataclass inherits. `_inject_computed_properties` writes `_display_name` on
+every node it persists. The default resolution is `name` → `title` → `summary` →
+`key` → `id`; `File` overrides it to return `path`
+(`src/connectors/neo4j_db/models.py`, the `File` class). Every artifact type in
+the table above is such a subclass.
+
+So the label needs no resolution logic in this feature — `coalesce(node._display_name,
+node.id)` covers every layer, and the `coalesce` only fires for stub nodes.
+
+This also means **no UI code moves**: the UI's `_resolve_display_name`
+(`src/ui/pages/graph/utils/data_transform.py`) prefers `_display_name` first,
+which is exactly the value we return, so the two already agree by construction.
+
+### The UI reaches the API over HTTP, not in process
+
+`docs/design/collaboration-network-design.md` §6.7 states the collaboration pages
+"import the service functions and call them directly, in process, with no HTTP
+request", and its table says "Direct in-process call to the service function".
+
+**That is stale.** The code does the opposite:
+
+- `src/ui/pages/collaboration_network/callbacks/filter.py` calls
+  `api_client.get_json("/api/v1/graph/collaboration-network", params=…)`.
+- `src/ui/pages/collaboration_network_ego/callbacks/filter.py` does the same for
+  the `/ego` path.
+- `src/ui/collaboration_params.py` exists solely to serialize a config into the
+  flat query params those HTTP calls take.
+
+This matters for decision 11: the modal follows the HTTP pattern, and the design
+doc needs correcting in the same change.
+
+### `config_to_query_params` is already the single source of truth
+
+`src/ui/collaboration_params.py` owns:
+
+- `config_to_query_params(config)` — emits **every** field explicitly, so the
+  endpoint's own `Query(default=…)` values never participate.
+- `ego_query_params(config, focus_id, max_collaborators)` — the shared subset with
+  the four org-only keys stripped (`_ORG_ONLY`), plus `person` and
+  `max_collaborators`. Note the focus param is named `person` on the ego endpoint,
+  not `focus_id`.
+- `translate_api_error(exc)` — maps `ApiError` onto the domain exceptions the
+  callbacks catch, keyed on `detail.error` rather than the bare status.
+
+The explain params must be built by a third function here, not assembled by hand
+in the modal callback.
+
+### The shared properties panel, and its two page consumers
+
+`build_element_properties_content(data, *, expand_node_enabled=True)` in
+`src/ui/components/common.py` renders the panel. Its edge branch ends with:
+
+```python
+meta_items = [("from", source_id), ("to", target_id)]
+if properties:
+    meta_items += sorted(properties.items())
+return html.Div([header, render_properties_table(meta_items)])
+```
+
+`render_properties_table` does **not** accept components as values. It calls
+`str(value)` on every value before rendering (`common.py:923`), then formats that
+string — so a component passed as a value renders as its Python `repr` text, and
+its id never reaches the DOM. Components *do* survive on the **key** side, which
+is passed through untouched (`common.py:1006`, via `_panel_metric_key_cell`); that
+is the channel the `(i)` tooltip icons use. The Explain link therefore does not go
+inside the table — it is appended **below** it, exactly as the node branch already
+appends the Expand Node block (`common.py:1128`).
+
+The function's own docstring records that it is shared by the graph page, the
+collaboration pages and the timeline detail modal — which is why decision 13
+scopes the link behind an explicit parameter rather than a data-shape test.
+
+Both collaboration pages already wire this panel:
+
+- `src/ui/pages/collaboration_network/callbacks/display.py` →
+  `Output("collab-details-panel", "children")`, inputs `selectedNodeData` and
+  `selectedEdgeData` on `collab-cytoscape`.
+- `src/ui/pages/collaboration_network_ego/callbacks/display.py` → the same shape
+  on `ego-details-panel` / `ego-cytoscape`.
+
+### Modal and registration precedents
+
+- `dbc.Modal` is already used: `src/ui/pages/timeline/layout.py` (detail modal),
+  and the settings pages (`graph_styling/components.py`,
+  `user_management/layout.py`).
+- Shared-component callbacks are registered by a factory function called from a
+  page package: `register_fullwidth_callback("collab")`,
+  `register_edge_hover_dimming_callback("collab-cytoscape")`,
+  `register_loading_overlay_hider(...)`.
+
+### The endpoint tests and their blind spot
+
+`tests/test_collaboration_endpoints.py` is the pattern to extend. It keeps an
+`EXPECTED_DEFAULTS` map of every setting each endpoint must declare, and probes
+with values no default equals (`PROBE_WEIGHT = 7.5`, `PROBE_GAP_X = 9999.0`).
+
+Its module docstring states the failure mode it guards: **FastAPI silently drops
+any query parameter a route does not declare**, and
+`CollaborationNetworkConfig.from_query_values` then falls back to defaults — so a
+missing declaration produces a result built from weights the caller never chose,
+with no error. The new endpoint needs the same guard.
+
+### Authz
+
+`src/api/auth/matrix.py` declares a role per route, and
+`tests/test_authz_matrix.py` fails if a route is missing. Current collaboration
+entries are `("GET", "/api/v1/graph/collaboration-network"): "user"` and the
+`/ego` sibling. The new route needs an entry.
+
+### The layer-validation suite
+
+`tests/z_collab_validation/` runs each layer in isolation against live Neo4j and
+writes timestamped HTML/JSON reports to `tests/z_collab_validation/results/`
+(gitignored). Marked `integration` + `neo4j`. It is the precedent for verifying a
+single layer returns rows before trusting it in combination, and it is the
+natural home for a per-layer explain check.
+
+## Commands you will need
+
+```bash
+# Activate first — every command below assumes it.
+source .venv/bin/activate
+
+# Re-verify the layer table above against the live query file.
+grep -n "RETURN p1, p2" src/api/analytics/collaboration/queries/collaboration_score.cypher
+
+# Confirm the artifact variable each block discards (the reason this plan exists).
+grep -n "^  WITH\|^  RETURN\|^  MATCH" src/api/analytics/collaboration/queries/collaboration_score.cypher | head -60
+
+# Confirm _display_name is universal (decision 6 depends on it).
+grep -n "_inject_computed_properties\|def display_name" src/connectors/neo4j_db/node_base.py
+
+# Confirm the pages use HTTP, not in-process calls (contradicts design doc §6.7).
+grep -rn "api_client.get_json" src/ui/pages/collaboration_network/ src/ui/pages/collaboration_network_ego/
+
+# Confirm the config module's real path (the design doc names a stale one).
+ls src/domain/collaboration/config.py
+
+# Unit tests (the regression gate)
+pytest -m unit tests -q
+
+# Targeted suites while working
+pytest tests/test_collaboration_endpoints.py -q
+pytest tests/test_collaboration_config.py -q
+pytest tests/test_shared_graph_components.py -q
+pytest tests/test_collab_query_param_roundtrip.py -q
+pytest tests/test_collaboration_network_page.py tests/test_ego_page_callbacks.py -q
+
+# Live-Neo4j per-layer validation (needs `docker compose up -d neo4j`)
+pytest tests/z_collab_validation/ -v
+
+# Static gates — all four must be green
+mypy src/
+pylint src --score=y
+flake8
+bandit -c .bandit.yml -r src/ -lll
+
+# Manual look at the endpoint (needs the Compose stack up)
+curl -s "https://localhost/api/v1/graph/collaboration-network/explain?person_a=…&person_b=…" -H "Authorization: Bearer …" | jq
+```
+
+## Scope
+
+### In scope
+
+- `src/domain/collaboration/config.py` — the `damping` and `unit` per-layer
+  taxonomy tables, declared beside `LAYER_LABELS`.
+- `src/api/analytics/collaboration/queries/collaboration_explain.cypher` — new.
+- `src/api/analytics/collaboration/queries_loader.py` — a loader for it.
+- `src/api/analytics/collaboration/explain.py` — new: the `OUTPUT_ONLY_GATES`
+  constant, the per-layer projection/assembly helpers and the reconciliation
+  invariant.
+- `src/api/api/graph/v1/model.py` — `CollaborationExplainResponse` and its
+  nested models.
+- `src/api/api/graph/v1/service.py` — `get_collaboration_explain`.
+- `src/api/api/graph/v1/router.py` — the new route.
+- `src/api/auth/matrix.py` — the role entry.
+- `src/ui/collaboration_params.py` — `explain_query_params`.
+- `src/ui/components/common.py` — the `explain_edge_enabled` and
+  `edge_action_prefix` parameters on `build_element_properties_content`.
+- `src/ui/components/collaboration_explain.py` — new: modal, renderer, and the
+  callback registrar.
+- Both collaboration page packages — layout composes the modal; callbacks package
+  registers the callback and passes `explain_edge_enabled=True` with its own
+  prefix.
+- Tests, per *Test plan*.
+- `docs/design/collaboration-network-design.md` — the explain endpoint, the UI
+  section, and the two stale claims corrected.
+
+### Out of scope
+
+- **The two-query stitching refactor** — plan 017.
+- **Any change to `collaboration_score.cypher`.** It must remain byte-identical
+  (decision 1). If it needs to change, stop and re-plan.
+- **Artifact deep links.** The envelope carries `wba_id`; turning that into a
+  Graph-page link is a phase-2-of-phase-2 decision, and it would pull in
+  `person_network_url`'s encoding contract.
+- **A server-side cache.** The design has none by design (§6.8), and this feature
+  does not introduce one.
+- **Per-artifact property display.** Decision 5 dropped `props`/`node {.*}`;
+  artifacts are `{kind, wba_id, label, roles}` and nothing more.
+
+## Git workflow
+
+Work on a feature branch off `main`, e.g.
+`feature/collab-edge-explanation`. **Do not commit, push or open a PR** — leave
+everything in the working tree and report it. One commit at the end only if the
+operator asks.
+
+## Steps
+
+Step boundaries are human review gates, not work boundaries. Each step is
+reviewed and confirmed before the next begins.
+
+---
+
+### Step 1: Taxonomy + the explain query
+
+**Goal:** the explain Cypher returns the correct per-layer evidence for one pair,
+verified against live Neo4j, before any Python consumes it.
+
+**1a. Add the per-layer taxonomy.** In `src/domain/collaboration/config.py`, beside
+`LAYER_LABELS` and `DEFAULT_LAYER_WEIGHTS`, add two tables keyed by layer:
+
+```python
+LAYER_DAMPING: Dict[str, str] = {
+    "reporter_assignee": "raw",
+    "pr_reviews": "raw",
+    "explicit_review_requests": "raw",
+    # … every remaining layer: "log"
+}
+
+LAYER_UNITS: Dict[str, str] = {
+    "reporter_assignee": "issues",
+    "pr_reviews": "pull requests",
+    "shared_file_commits": "files",
+    # … per the table in Current state
+}
+```
+
+Both must cover **every** key in `LAYER_ORDER`. Add a module-level assertion or a
+unit test that they do — a missing key must fail loudly, not default silently.
+
+These three tables are the feature's public vocabulary, exactly as `LAYER_LABELS`
+already is: the query, the API and the UI are all generated from them.
+
+**1b. Write `collaboration_explain.cypher`.** Same 18 blocks in `LAYER_ORDER`,
+same `MATCH`/`WHERE`/canonicalisation `WITH` as the scoring query — copied
+verbatim — then two additions per block:
+
+```cypher
+// … existing MATCH, WHERE and canonicalisation WITH, unchanged …
+WITH p1, p2, work, reporter, assignee
+WHERE (p1.id = $person_a AND p2.id = $person_b)
+   OR (p1.id = $person_b AND p2.id = $person_a)
+RETURN p1, p2, 'reporter_assignee' AS layer,
+       count(work) AS evidence_count,
+       collect(DISTINCT {
+         kind: 'Issue',
+         wba_id: work.id,
+         label: coalesce(work._display_name, work.id),
+         roles: [{person: reporter.id, role: 'reporter'},
+                 {person: assignee.id, role: 'assignee'}]
+       })[0..$artifact_limit] AS artifacts,
+       count(DISTINCT work) AS artifacts_total
+```
+
+Rules that apply to all 18 blocks:
+
+- The `WHERE` predicate is **identical in every block** (decision 17). It sits
+  after canonicalisation so `p1`/`p2` are already ordered.
+- `evidence_count` uses **exactly** the count expression the scoring query uses —
+  `count(work)` where the score uses `count(work)`, `count(DISTINCT f)` where it
+  uses `count(DISTINCT f)`. The scoring query is the authority; do not normalise
+  these to `DISTINCT` everywhere.
+- **`collect` and `artifacts_total` are always `DISTINCT`; `evidence_count` is
+  not.** These are two different questions and they can have two different
+  answers:
+  - `evidence_count` drives `sub_score`, so it must reproduce the scoring query's
+    expression verbatim — plain where the score is plain — or reconciliation
+    breaks.
+  - The artifact *list* must be distinct, because a traversal can bind the same
+    artifact more than once. Layer 2 is the live example: its `MATCH` alternates
+    `<-[:REVIEWED_BY|REQUESTED_REVIEWER]-`, so a `PullRequest` that is both
+    reviewed and had a review requested binds **once per relation**.
+
+  So `artifacts_total <= evidence_count`, and **equality is not expected** for
+  the three layers whose scoring expression is a plain count (1, 2 and 5).
+- The **damping is not applied in Cypher.** The block returns the raw count and
+  the Python layer applies `log(count + 1) × weight` or `count × weight` per
+  `LAYER_DAMPING`. Applying it in Cypher would mean 18 near-identical expressions
+  that must be kept in step with a Python table — one authority is better.
+- `roles` is emitted **only for directional layers** (the nine marked "yes" in
+  the table). Symmetric layers omit the key entirely rather than emitting `[]`.
+- `kind` for the polymorphic layers uses an explicit `CASE`:
+  `CASE WHEN doc:Page THEN 'Page' ELSE 'Blogpost' END`, and
+  `CASE WHEN entity:Epic THEN 'Epic' ELSE 'Initiative' END`.
+- The GitHub/Jira `Issue` discriminator (`issue.id STARTS WITH 'github::Issue::'`
+  / `'jira::Issue::'`) and the Jira Epic/Initiative one (`entity.id STARTS WITH
+  'jira::'`) are copied verbatim — without them, layers 13–18 read each other's
+  nodes.
+- The `excluded_file_suffixes` gate stays **inside layer 3 only**, as it is today.
+- `collect(DISTINCT …)` with a map payload: `DISTINCT` over maps compares by
+  value, which is what we want — one entry per distinct artifact. Use the
+  `DISTINCT` form in **every** block, including layers 1, 2 and 5.
+- **The slice accepts a bound parameter.** `collect(…)[0..$artifact_limit]` is
+  verified working on this stack (Neo4j 5.26.33-community):
+
+  ```cypher
+  WITH [1,2,3,4,5] AS xs RETURN xs[0..$lim] AS cut   //  $lim=2  ->  [1, 2]
+  ```
+
+  So the per-layer cap stays in Cypher and no Python-side truncation is needed.
+  The bound parameter goes on the right of the `..` range, as above; that is the
+  supported form. The catalog's existing slices use literals
+  (`collect(x)[0..5]`), but a parameter works identically.
+
+**1c. Verify each block against live Neo4j.** Add a temporary script or extend
+the validation suite, pick a real pair with a non-trivial score, and confirm for
+every layer that `evidence_count` matches what the scoring query's count
+expression yields for that pair. The strongest check is the reconciliation
+invariant in 1d.
+
+Include a pair from layer 2 that carries **both** `REVIEWED_BY` and
+`REQUESTED_REVIEWER` on the same `PullRequest`. Such pairs exist on the live
+graph, and they are the only ones where `evidence_count` and `artifacts_total`
+diverge — so a verification run that happens to pick only clean pairs will not
+exercise the divergent path at all. Find one with:
+
+```cypher
+MATCH (reviewer:Person)<-[:REVIEWED_BY|REQUESTED_REVIEWER]-(pr:PullRequest)-[:CREATED_BY]->(author:Person)
+WHERE elementId(reviewer) <> elementId(author)
+WITH CASE WHEN elementId(reviewer) < elementId(author) THEN reviewer ELSE author END AS p1,
+     CASE WHEN elementId(reviewer) < elementId(author) THEN author ELSE reviewer END AS p2,
+     pr
+WITH p1, p2, count(pr) AS ev, count(DISTINCT pr) AS dist
+WHERE ev <> dist
+RETURN p1.id, p2.id, ev, dist LIMIT 5
+```
+
+**1d. State the reconciliation invariant.** In a docstring or a test comment,
+record the property the whole feature rests on:
+
+> For any pair, `sum(sub_score over enabled layers) == total_collaboration_score`
+> as the scoring query returns it for that pair under the same definitional config.
+
+This is the only thing that makes the explanation *an explanation* rather than a
+plausible-looking second opinion.
+
+**Gate 1:** `collaboration_explain.cypher` exists; the layer table above matches
+it; live Neo4j confirms the reconciliation invariant for at least three pairs
+chosen to exercise raw layers, log layers and a directional layer. The operator
+reviews the query file.
+
+---
+
+### Step 2: The explain API
+
+**Goal:** `GET /api/v1/graph/collaboration-network/explain` returns the schema of
+decision 7, with the response models, service, route, authz entry and tests.
+
+**2a. Response models** in `src/api/api/graph/v1/model.py`:
+
+```python
+class ExplainArtifact(BaseModel):
+    kind: str
+    wba_id: str
+    label: str
+    roles: list[ExplainRole] | None = None
+
+class ExplainRole(BaseModel):
+    person: str
+    role: str
+
+class ExplainLayer(BaseModel):
+    key: str
+    label: str
+    enabled: bool
+    weight: float
+    damping: Literal["raw", "log"]
+    unit: str
+    evidence_count: int
+    raw_score: float
+    sub_score: float
+    artifacts: list[ExplainArtifact]
+    artifacts_total: int
+    truncated: bool
+
+class ExplainGates(BaseModel):
+    lookback_days: int
+    min_pair_score: float
+    exclude_bots: bool
+    excluded_file_suffixes: list[str]
+    pair_meets_min_score: bool
+    person_a_is_bot: bool
+    person_b_is_bot: bool
+
+class CollaborationExplainResponse(BaseModel):
+    person_a: ExplainPerson
+    person_b: ExplainPerson
+    total_weight: float
+    layers: list[ExplainLayer]
+    gates: ExplainGates
+    config: dict[str, Any]
+```
+
+`ExplainPerson` is `{wba_id, name}`. `person_a`/`person_b` are the **canonical**
+orientation the query returned, not the caller's argument order.
+
+**2b. Assembly** in a new `src/api/analytics/collaboration/explain.py`:
+
+- `build_layer_breakdown(records, config) -> list[ExplainLayer]` — turns the
+  query's per-(pair, layer) rows into one entry per layer in `LAYER_ORDER`,
+  filling `weight` from `config.weights`, `damping`/`unit` from the taxonomy,
+  and computing `raw_score` and `sub_score`.
+- The arithmetic is the one place it exists:
+
+  ```python
+  raw = float(record["evidence_count"])
+  sub = raw * weight if damping == "raw" else math.log(raw + 1) * weight
+  ```
+
+  `log(0 + 1) == 0.0`, so a zero-count layer contributes zero without a special
+  case — the same `or 1.0` reasoning `normalize_edge_weights` already documents.
+- `enabled` is `layer in config.enabled_layers`; a **disabled** layer still
+  appears in the response with `enabled: false` and `sub_score: 0.0`, and its
+  `evidence_count` is reported as the query found it. The query binds
+  `include_*`, so a disabled layer returns no row — carry it through as
+  `evidence_count: 0` and `enabled: false` so the UI can distinguish "off" from
+  "no evidence". This distinction is the whole point of decision 7's
+  all-18-always rule.
+- `artifacts_total` is `count(DISTINCT …)`; `evidence_count` is the scoring
+  query's own expression. For the 15 layers whose scoring expression is already
+  `DISTINCT`, the two are equal. For layers 1, 2 and 5 — whose scoring expression
+  is a plain count — `artifacts_total` is expected to be **less than or equal
+  to** `evidence_count`, and a measured divergence is correct behaviour, not a
+  query bug. Do **not** assert equality across all layers: assert
+  `artifacts_total <= evidence_count` for every layer, and equality for the 15
+  `DISTINCT` ones.
+
+  Record the reason in the code, because it reads as a bug otherwise: layer 2's
+  `MATCH` alternates `<-[:REVIEWED_BY|REQUESTED_REVIEWER]-`, so a `PullRequest`
+  that is both reviewed and had a review requested binds once per relation. It
+  therefore counts twice toward the score and appears once in the artifact list.
+  Measured on the live graph: 1312 pairs carry both relations, and 29 of them
+  diverge (e.g. `evidence_count=6` against `artifacts_total=4`). The divergence
+  count is the load-bearing number; the pair total moves as the graph grows.
+
+**2c. Service** `get_collaboration_explain(person_a, person_b, config,
+artifact_limit)` in `src/api/api/graph/v1/service.py`:
+
+- Builds the Cypher params as `config.to_cypher_parameters()` **minus** the three
+  output-only gates, plus `person_a`, `person_b` and `artifact_limit`. The explain
+  query needs `lookback_days`, `excluded_file_suffixes`, the 18
+  `include_*`/`weight_*` pairs and the three new keys — and nothing else.
+  `min_pair_score`, `exclude_bots` and `focus_id` must be **absent from the
+  dict**, not present with a `None` value: the test below asserts their absence,
+  and a key that is present-but-inert still fails it.
+
+  ```python
+  params = {
+      key: value
+      for key, value in config.to_cypher_parameters().items()
+      if key not in OUTPUT_ONLY_GATES
+  }
+  params.update(person_a=person_a, person_b=person_b, artifact_limit=artifact_limit)
+  ```
+
+  `OUTPUT_ONLY_GATES` is a module-level constant in
+  `src/api/analytics/collaboration/explain.py` — the module the assembly helpers
+  already live in — so the service and the test share one definition:
+
+  ```python
+  OUTPUT_ONLY_GATES = ("min_pair_score", "exclude_bots", "focus_id")
+  ```
+
+  Neo4j itself would tolerate the extra keys: the explain query has no outer
+  stage, so an unreferenced parameter is inert (`min_pair_score`, `exclude_bots`
+  and `focus_id` appear in the scoring query's outer `WHERE` only). The exclusion
+  is about the endpoint's contract being legible — decision 9's "accepted and
+  reported, never bound" is only checkable if the params dict actually differs
+  from the report. Do not "simplify" this back to a bare
+  `to_cypher_parameters()`, even though the runtime result is identical.
+- Raises `CollaborationDataUnavailable` when the pair has no evidence at all —
+  the same exception the other two services raise, so the existing 404 mapping
+  applies unchanged.
+- Computes `pair_meets_min_score` and the two bot flags from the returned names
+  using the scoring query's own test: `name.endswith("[bot]")`.
+
+**2d. Route** in `src/api/api/graph/v1/router.py`, mirroring the ego route's
+shape and its error mapping:
+
+```
+GET /collaboration-network/explain
+  person_a: str (required)
+  person_b: str (required)
+  layers: str | None
+  lookback_days: int = 90 (ge=1, le=365)
+  min_pair_score: float = 1.0 (ge=0)          # reported, not bound
+  exclude_bots: bool = True                    # reported, not bound
+  exclude_suffixes: str | None
+  artifact_limit: int = 25 (ge=0, le=200)
+  w_<layer>: float = <literal default> × 18
+```
+
+Accepted-and-reported vs bound is the subtlety: `min_pair_score` and
+`exclude_bots` are **declared** (so `from_query_values` picks up the caller's
+values and the response can report them) but **not passed to Cypher**.
+
+Note the `w_*` defaults are **literals**, not `DEFAULT_LAYER_WEIGHTS` reads —
+this is the pre-existing duplication the design doc §9.2 records, and
+`test_route_declares_every_setting_with_the_expected_default` is what keeps it
+honest. Follow the existing pattern; the test will cover the new route too.
+
+**2e. Authz.** Add `("GET", "/api/v1/graph/collaboration-network/explain"): "user"`
+to `src/api/auth/matrix.py`, matching its siblings.
+
+**2f. Tests** — see *Test plan*, phase 1.
+
+**Gate 2:** `pytest -m unit tests -q` green; `mypy src/`, `pylint src --score=y`
+(≥10.00), `flake8`, `bandit` all green; the new endpoint returns the decision-7
+schema for a real pair via `curl` against the Compose stack. Operator reviews the
+JSON.
+
+---
+
+### Step 3: The explain UI
+
+**Goal:** the Explain link renders below the properties table in the edge details
+panel on both pages, and the modal shows the reasoning tree with working
+two-level disclosure.
+
+**3a. Scope the shared panel.** In `src/ui/components/common.py`, extend
+`build_element_properties_content` with two keyword-only parameters, beside the
+existing `expand_node_enabled: bool = True`:
+
+```python
+explain_edge_enabled: bool = False,
+edge_action_prefix: str | None = None,
+```
+
+In the **edge branch only**, when `explain_edge_enabled` is true, append a sibling
+to the returned `Div`, after the table:
+
+```python
+edge_action = html.Div([
+    html.Hr(style={"margin": "16px 0"}),
+    html.A(
+        "Explain",
+        id=f"{edge_action_prefix}-explain-link",
+        n_clicks=0,
+        role="button",
+        style={**DETAILS_TABLE_LINK_STYLE, "fontSize": FONT_SIZE_XSMALL},
+    ),
+], className="mt-3")
+```
+
+This mirrors the node branch's Expand Node block shape
+(`src/ui/components/common.py`, the `expand_button` construction): an `html.Hr`
+separator, then the affordance, inside a `Div` with `className="mt-3"`.
+`DETAILS_TABLE_LINK_STYLE` and `FONT_SIZE_XSMALL` are both already imported in
+that module from `ui.styles`, and `DETAILS_TABLE_LINK_STYLE` already carries
+`color: COLOR_NAVY`, `textDecoration: "none"` and `cursor: "pointer"`, so the
+snippet overrides only the font size.
+
+**Why a sibling and not a table cell.** `render_properties_table` calls
+`str(value)` on every value before rendering it (`common.py:923`), then formats
+that string — so a component passed as a value renders as its Python `repr` text
+and its id never enters the DOM. The callback's `Input` would then target an id
+that does not exist, and with `suppress_callback_exceptions=True`
+(`src/ui/layout.py:49`) that fails silently: the link would not render and the
+modal would never open, with no error. Components *do* survive on the **key**
+side, which is passed through untouched (`common.py:1006`, via
+`_panel_metric_key_cell`); that is the channel the `(i)` tooltip icons use, and it
+is not the right one for an interactive control.
+
+**Why two parameters and not one.** `expand_node_enabled` is a plain bool because
+`expand-node-btn` is a single hardcoded id used by one page
+(`src/ui/pages/graph/callbacks/expansion.py`). The Explain link is **per-page
+prefixed** (`collab-explain-link` / `ego-explain-link`, decision 18), so the
+prefix must be threaded in. When `explain_edge_enabled` is true,
+`edge_action_prefix` is required; the function raises `ValueError` if it is
+`None`, so a caller cannot silently emit an id of `"None-explain-link"`. Keying
+the id on data presence remains forbidden (decision 13).
+
+`html.A` accepts `n_clicks`, so no `dbc.Button` is needed; the link stays a plain
+text link. It carries **only** an id — the callback reads `selectedEdgeData` for
+the pair, so no state is threaded through the DOM.
+
+**When the link appears.** It renders only when an edge is selected, from two
+independent facts: the page callbacks return `_PLACEHOLDER` without calling
+`build_element_properties_content` at all when nothing is selected
+(`pages/collaboration_network/callbacks/display.py`, and the ego sibling), and the
+sibling is appended inside the edge branch, so a node selection cannot grow it.
+The gate is "an edge is selected", **not** "a collaboration edge is selected": on
+both collaboration pages every edge is a `COLLABORATES` edge, so the distinction
+is currently moot, but the link is not itself evidence-type-aware.
+
+When `explain_edge_enabled` is false — the graph page, the timeline, and the
+default of every existing caller — the edge branch returns exactly what it does
+today: `html.Div([header, render_properties_table(meta_items)])`.
+
+**3b. The modal component** — new `src/ui/components/collaboration_explain.py`
+(it lives here, not in a page package, because both collaboration pages need it
+and a page module cannot be imported across pages):
+
+- `build_explain_modal(id_prefix) -> dbc.Modal` — an empty modal whose
+  `ModalBody` carries a loading container and a content div. Ids follow the
+  prefix: `{prefix}-explain-modal`, `{prefix}-explain-body`,
+  `{prefix}-explain-store`. **Not** the link — that id belongs to
+  `build_element_properties_content`, which builds the link inside the edge
+  branch (3a). `build_explain_modal` must not also create an element with that
+  id, or Dash raises a duplicate-id error.
+- `build_explain_content(response) -> html.Div` — a **pure** renderer, so it is
+  unit-testable without Dash. Two levels:
+  - **Summary**: the total line (`47.0` and the arithmetic that produced it), then
+    one row per layer, **sorted by `sub_score` descending** (taxonomy order as
+    tiebreak, so the ordering is deterministic). Each row shows the label,
+    `evidence_count unit`, `× weight`, `= sub_score`. Zero-count layers render
+    muted and collapsed.
+  - **Expanded**: that layer's artifacts as `label` plus the role where present,
+    with a footer showing `showing N of M` when `truncated`.
+  - **Where `artifacts_total < evidence_count`, do not let the row read as if
+    they agree.** The row's count is the score-driving `evidence_count` (that is
+    what `sub_score` is computed from, so it is the honest number to show), and
+    the expanded list is the de-duplicated artifact set. On the affected pairs
+    the row will therefore say e.g. `3 pull requests` over a 2-item list. That
+    mismatch is correct, but it looks like a rendering bug, so the expanded
+    footer must account for it: when `artifacts_total < evidence_count`, show
+    `showing N of M distinct` rather than the plain `showing N of M`. Do this
+    rather than switching the row to `artifacts_total` — the row must stay
+    consistent with `sub_score`, or the displayed arithmetic will not add up to
+    the total line.
+- `register_explain_modal_callbacks(id_prefix, parse_config)` — a registrar, in
+  the same shape as `register_fullwidth_callback` and
+  `register_edge_hover_dimming_callback`. It takes a `parse_config` callable so
+  each page supplies its own URL-config parser (the ego page's strips org-only
+  keys). Callback wiring:
+
+  ```
+  Inputs:  {prefix}-explain-link n_clicks
+           url.search
+  State:   {prefix}-cytoscape selectedEdgeData
+           {prefix}-explain-store data
+  Outputs: {prefix}-explain-modal is_open
+           {prefix}-explain-body children
+           {prefix}-explain-store data
+  ```
+
+  The callback is registered with **`prevent_initial_call=True`**, matching every
+  other registrar in `src/ui/components/common.py` (`register_fullwidth_callback`,
+  `register_edge_hover_dimming_callback`). It is required here, not merely
+  conventional: the link does not exist at page load, so a callback that fired on
+  registration would read a missing `n_clicks` and a missing
+  `selectedEdgeData`.
+
+  The body must **guard on the click value** and raise `dash.PreventUpdate` when
+  `n_clicks` is falsy, exactly as `open_expansion_modal`
+  (`src/ui/pages/graph/callbacks/expansion.py`) guards its own
+  `expand-node-btn` input. The link is inside `{prefix}-details-panel`'s
+  `children`, which the display callback rebuilds on every selection change; the
+  rebuilt link starts at `n_clicks=0`, so a callback that acted on any invocation
+  would fire spuriously on an ordinary edge click.
+
+  On a real click: read `source`/`target` from `selectedEdgeData[0]`, build the
+  config from `url.search` via `parse_config`, and check the cache. On a cache
+  miss, call `api_client.get_json("/api/v1/graph/collaboration-network/explain",
+  params=explain_query_params(...))`. Wrap the call in `translate_api_error` so a
+  404 becomes the "no evidence" message rather than a raw transport error, and
+  render failures as a `danger` alert inside the modal — the modal is its own
+  feedback region, and it must not fail silently.
+
+  Wrap the body in `dcc.Loading`, because the explain query is a fresh Neo4j
+  round-trip with no server-side cache.
+
+**3c. Client cache (decision 15).** `{prefix}-explain-store` holds
+`{"pair": <canonical "a|b">, "config": <hash of the explain query params>,
+"response": {...}}`. On click, serve from the store when both keys match. Keying
+on the config as well as the pair matters: if the URL's settings changed between
+two opens, a pair-only key would serve a stale answer that no longer reconciles
+with the edge on screen.
+
+**3d. Wire both pages.** In each page's `layout.py`, add
+`build_explain_modal("collab")` / `build_explain_modal("ego")` to the returned
+tree. In each page's `callbacks/display.py`, pass `explain_edge_enabled=True`
+**and** `edge_action_prefix="collab"` / `"ego"` to
+`build_element_properties_content` — both parameters are needed, since the prefix
+is what makes the link's id per-page (3a). In each page's `callbacks/__init__.py`
+(or a new `callbacks/explain.py` imported from it), call the registrar with the
+page's prefix and config parser.
+
+**3e. `explain_query_params`** in `src/ui/collaboration_params.py` — a third
+function beside `config_to_query_params` and `ego_query_params`, emitting the
+definitional fields plus `person_a`, `person_b` and `artifact_limit`. Do not
+assemble this dict in the callback.
+
+**3f. Tests** — see *Test plan*, phase 2.
+
+**Gate 3:** `pytest -m unit tests -q` green; all four static gates green; the
+operator opens both pages in the browser, clicks an edge, clicks Explain, and
+confirms the modal renders the derivation and that `total_weight` equals the
+edge's displayed weight. The operator also confirms, in the browser, that
+selecting a **node** shows no Explain link, and that clicking a *different* edge
+after an Explain does not re-open the modal by itself.
+
+---
+
+### Step 4: Docs and the full gate
+
+**4a. Design doc.** In `docs/design/collaboration-network-design.md`:
+
+- Add the explain endpoint to §5's table and a subsection for its response shape
+  and the definitional-vs-output gate distinction (decision 9).
+- Add the Explain affordance to §6 (the modal, the `explain_edge_enabled`
+  scoping, the two-level disclosure, the per-page prefix).
+- Add the new files to §11's *Where things live* table.
+- Add the reconciliation invariant to §3 — it is a property of the score, so it
+  belongs with the score, not with the endpoint.
+- **Correct two stale claims:**
+  - §6.7's table and prose say the collaboration pages call the service in
+    process. They call the API over HTTP via `api_client`. Fix the table, the
+    prose and the §6.8 reference that repeats it.
+  - §6.8 and §11 both name the config module as
+    `src/api/analytics/collaboration/config.py`. It is
+    `src/domain/collaboration/config.py`.
+
+  Per the repo's doc rules, state facts only — no meta-explanations of why a
+  passage exists or why wording was chosen — and name modules, never line
+  numbers.
+
+**4b. Full gate.** All four static gates, the full unit suite, and the live
+per-layer validation suite.
+
+**Gate 4:** all four CI gates green; the doc sweep complete; the operator
+confirms the feature end to end in the browser.
+
+## Test plan
+
+### Phase 1 — the API
+
+**`tests/test_collaboration_explain.py`** (new, `@pytest.mark.unit`):
+
+- **Taxonomy completeness** — `LAYER_DAMPING` and `LAYER_UNITS` cover every key in
+  `LAYER_ORDER`, with no extras. A missing key must fail here, not default.
+- **Arithmetic** — `build_layer_breakdown` produces `sub_score = raw × weight` for
+  a raw layer and `log(raw + 1) × weight` for a log layer. Assert the log case
+  against a hand-computed value, not against the implementation.
+- **Zero evidence** — a layer with `evidence_count == 0` yields `sub_score == 0.0`
+  for **both** damping modes, with no `ZeroDivisionError` and no special case.
+- **Disabled layers** — a layer absent from `enabled_layers` is present in the
+  output with `enabled: false` and `sub_score: 0.0`, and is distinguishable from
+  an enabled layer with no evidence.
+- **All 18 always present** — the output has exactly `len(LAYER_ORDER)` entries
+  regardless of what the query returned.
+- **`artifacts_total <= evidence_count`** for every layer, with equality asserted
+  for the 15 layers whose scoring expression is already `DISTINCT`. Do **not**
+  assert equality across all 18 — layers 1, 2 and 5 count plainly and can
+  legitimately diverge. Build the stubbed records so one layer exercises the
+  divergent case (`evidence_count` 3, `artifacts_total` 2) and assert the
+  inequality holds rather than being normalised away.
+- **Reconciliation** — for a stubbed record set, `sum(sub_score for enabled
+  layers) == total_weight`. This is the invariant; it must be asserted directly,
+  not implied.
+- **The output-only gates are never bound** — call
+  `service.get_collaboration_explain(...)` directly with a config whose
+  `min_pair_score`, `exclude_bots` and `focus_id` are set to values that differ
+  from any default. Patch the name the **module** uses, not the origin:
+  `monkeypatch.setattr(graph_service, "execute_cypher_query", fake)` — `service.py`
+  imports it as a module-level name via `from .query import
+  execute_cypher_query`, so patching `api.api.graph.v1.query` would have no
+  effect. In `fake`, assert
+  `set(OUTPUT_ONLY_GATES).isdisjoint(parameters)` and return a stubbed record
+  set. This is the service-level half of decision 9; the endpoint file covers the
+  declaration half.
+- **The reported gates carry the caller's values** — with no evidence rows
+  returned for a layer, the response's `gates` block still reflects the
+  caller-supplied `min_pair_score` and `exclude_bots`. Together with the point
+  above, this pins both halves of decision 9: reported, and not bound.
+
+**`tests/test_collaboration_endpoints.py`** (extend):
+
+- Add the explain path to `EXPECTED_DEFAULTS` with all 18 `w_*` weights, and add
+  it to `_ROUTES` so the existing declaration guard covers it.
+- Probe every `w_*` with `PROBE_WEIGHT` and assert the captured config carries it
+  — the module docstring's silent-drop failure mode applies here too.
+- Assert `person_a`/`person_b` are **required** (422 when absent).
+- Assert the org-only knobs (`top_n_edges_per_node`, `community_gap_x`,
+  `community_gap_y`, `ensure_min_connection`) and `max_collaborators` and
+  `focus_id` are **not declared** on this route — the same "accept and ignore is
+  forbidden" principle §5 states for the ego endpoint. FastAPI drops undeclared
+  params silently, so the test asserts on the route's declared parameter names,
+  not on a request round-trip.
+- Assert `min_pair_score` and `exclude_bots` **are** declared, so the caller's
+  values are parsed and reach `CollaborationNetworkConfig`. The assertion that
+  they are never *bound* is a service-level one and lives in
+  `tests/test_collaboration_explain.py` — this file stubs the services, so
+  `execute_cypher_query` is never reached here.
+- Error mapping: a service raising `CollaborationDataUnavailable` → 404 with
+  `detail.error == "No collaboration data"`; a bad config → 400.
+
+**`tests/test_authz_matrix.py`** — extend the expected-route set so the new route
+is covered; the suite already fails on a missing entry.
+
+**`tests/z_collab_validation/`** (extend, `integration` + `neo4j`): a per-layer
+explain check that, for one layer enabled at a time, runs the explain query for a
+pair the scoring query already returns, and asserts the layer's `evidence_count`
+is non-zero when the scoring layer is non-zero. This is the same isolation
+technique the suite already uses, applied to the new query, and it is what
+separates "the query is wrong" from "there is no activity".
+
+### Phase 2 — the UI
+
+**`tests/test_collaboration_explain_ui.py`** (new, `@pytest.mark.unit`):
+
+- **`build_explain_content` is pure and renders** — a fabricated response renders
+  all 18 layer rows; a `truncated` layer shows the `showing N of M` footer; a
+  `roles` entry renders the role text; a zero-count layer renders muted.
+- **A divergent layer is labelled distinctly** — a fabricated layer with
+  `evidence_count=3` and `artifacts_total=2` renders its summary count as `3`
+  (matching `sub_score`'s arithmetic) and its expanded footer as `showing N of M
+  distinct`. Asserting only the clean case would let the divergence ship as a
+  silent inconsistency between the row's count and its list length.
+- **Sorting** — layer rows are ordered by `sub_score` descending, with the
+  taxonomy order as the tiebreak for equal scores.
+- **The link is scoped** — walk the returned tree for the exact link id.
+  `build_element_properties_content(edge_data, explain_edge_enabled=True,
+  edge_action_prefix="collab")` **contains** `collab-explain-link`; the same call
+  with `explain_edge_enabled=False` does **not**; and a **node** dict with
+  `explain_edge_enabled=True` does **not** (the link is edge-branch only). All
+  three directions asserted: a test that only checks the positive case would pass
+  if the link leaked everywhere. Do not substring-match `str(component)` — a
+  component passed as a table *value* stringifies into repr text, which is
+  exactly the trap this plan's 3a avoids, so a `str()`-based check would match
+  the leak.
+- **The prefix is required** — `explain_edge_enabled=True` with
+  `edge_action_prefix=None` raises `ValueError` rather than rendering an element
+  with the literal id `"None-explain-link"`.
+- **Callback wiring, driven directly** — per the repo's existing practice, stub
+  the transport (`api_client.get_json`) and invoke the real callback, then assert
+  the rendered banner/body. Do not infer behaviour from the callback's structure.
+- **Cache** — a second click on the same pair **and** the same config does not
+  re-fetch (assert the stub's call count); a click with a **changed config** does
+  re-fetch. The second assertion is what proves the cache key is right.
+- **Failure path** — a stubbed `ApiError` renders a danger alert in the modal
+  body rather than raising or rendering empty.
+
+**`tests/test_shared_graph_components.py`** (extend) — the shared panel's default
+behaviour is unchanged: the graph page and the timeline call it without the new
+parameter and get today's output.
+
+**`tests/test_collaboration_network_page.py`** / **`tests/test_ego_page_callbacks.py`**
+(extend) — each page's layout contains its own modal and its own prefixed ids, and
+each registers the explain callback. Walk the layout tree for exact ids; do not
+substring-match `str(layout)`, since Dash renders string ids with single quotes
+and such a check matches nothing.
+
+## Done criteria
+
+1. `GET /api/v1/graph/collaboration-network/explain` exists, is declared in the
+   authz matrix, and returns the decision-7 schema.
+2. `sum(sub_score over enabled layers) == total_weight ==` the edge's displayed
+   weight, for the same pair under the same definitional config. Asserted in
+   tests, not merely observed.
+3. All 18 layers appear in every response, including zero-count and disabled
+   ones, with `enabled` distinguishing "off" from "no evidence".
+4. `min_pair_score`, `exclude_bots` and `focus_id` are accepted-and-reported but
+   never bound to Cypher.
+5. `collaboration_score.cypher` is **byte-identical** to its state before this
+   plan.
+6. The Explain link appears in the edge details panel on **both** collaboration
+   pages and on **no** other page, and only when an edge — not a node — is
+   selected.
+7. The modal renders the reasoning tree with working two-level disclosure,
+   sorted by contribution, with truncation markers.
+8. All four CI gates green; `pytest -m unit tests -q` green; the live per-layer
+   validation suite green.
+9. The design doc's explain sections are written, and §6.7's in-process claim and
+   the config-module path are corrected.
+
+## STOP conditions
+
+Stop and re-plan — do not improvise — if any of these hold:
+
+- **`collaboration_score.cypher` needs to change.** Decision 1 makes the two
+  files independent on purpose. If the explain query cannot be written without
+  editing the scoring query, the premise is wrong and the whole approach needs
+  revisiting.
+- **The reconciliation invariant fails and cannot be made to hold** for a
+  configuration where both queries should agree. Do not paper over it by
+  loosening the test, and do not ship a breakdown that does not sum to the edge
+  weight — an explanation that does not reconcile is worse than no explanation,
+  because it looks authoritative.
+- **`_display_name` turns out to be missing on a real artifact node type.** The
+  `coalesce` covers stubs, but if a whole layer's artifacts come back with
+  `label == wba_id`, the connector-side assumption in decision 6 is wrong and the
+  label needs resolving somewhere — which reopens the question of where that
+  logic lives.
+- **The pair predicate cannot be pushed into the blocks** without restructuring
+  the scoring query's traversal. The filter must sit after canonicalisation; if a
+  layer's shape makes that impossible, that layer needs its own approach and the
+  uniform-predicate design (decision 4) needs revisiting.
+- **Both collaboration pages cannot share one modal component** without a
+  circular import. The component belongs in `src/ui/components/`; if the import
+  graph forces it into a page package, stop — a page-local copy would drift.
+- **A unit test in an unrelated suite fails.** Investigate before assuming it is
+  unrelated; `build_element_properties_content` is shared by three pages.
+
+Retired: the former "`artifact_limit` cannot be expressed as a Cypher parameter"
+condition does not apply. Parameterised slicing was verified working on this
+stack; see the slice rule in 1b.
+
+## Maintenance notes
+
+- **The two query files are a drift risk, and that is a known, accepted cost**
+  (decision 1). The mitigation in this plan is the reconciliation test and the
+  taxonomy-completeness test; the real fix is plan 017's stitching refactor. Until
+  then, **any change to a layer's traversal must be made in both files** — and the
+  reconciliation test is what catches the omission, since a one-sided edit makes
+  the breakdown stop summing to the edge weight.
+- **Adding a layer** now touches four places: the scoring query, the explain
+  query, `LAYER_ORDER` + `LAYER_LABELS` + `LAYER_DAMPING` + `LAYER_UNITS` +
+  `DEFAULT_LAYER_WEIGHTS` in `config.py`, and the `w_*` literal defaults on both
+  routers. The design doc's §9.1 already documents the first three; this plan adds
+  `LAYER_DAMPING` and `LAYER_UNITS` to that list, and §9.1 must be updated
+  accordingly as part of the doc sweep.
+- **`artifacts_total` is not redundant, and it is not equal to `evidence_count`
+  in general.** It counts the *distinct* artifacts the block's traversal bound;
+  `evidence_count` is the scoring query's own count expression, which is plain
+  for layers 1, 2 and 5. A divergence there is correct — layer 2's alternating
+  review relations bind one `PullRequest` twice — and is not a sign that
+  reconciliation is about to break. What reconciliation depends on is
+  `evidence_count`, because that is what `sub_score` is computed from; the
+  artifact list is a separate, de-duplicated view for display. Do not "fix" the
+  divergence by making `evidence_count` distinct — that would move `sub_score`
+  off the scoring query and break the invariant for exactly the pairs where it
+  matters.
+- **The client cache is keyed on the config, not just the pair.** If someone
+  "simplifies" it to a pair key, a user who changes the lookback window and
+  reopens the same edge will be shown a stale, non-reconciling explanation.
+- **`min_pair_score` is reported, not bound.** It is easy to "fix" this by
+  binding it, which would make the endpoint 404 on legitimate edges and break the
+  invariant. The accepted-vs-bound test exists to prevent exactly that.
+- **The Explain link lives in re-rendered content.** `{prefix}-explain-link` is
+  inside the details panel's `children`, which the display callback rebuilds on
+  every selection change, so the link is destroyed and recreated with
+  `n_clicks=0` each time. Two things depend on that staying true: the callback
+  does not fire spuriously (`prevent_initial_call=True` plus the falsy-`n_clicks`
+  guard), and the link id is stable across rebuilds, which is why the prefix
+  comes from the page constant rather than from the selected data. If the link is
+  ever moved out of that panel — into the modal, say, or a persistent action bar —
+  both of those assumptions change and the wiring must be re-derived.
+- **`render_properties_table` stringifies values.** Its value channel is for
+  display strings (dates, URLs, monospace ids, copy-to-clipboard), and its key
+  channel passes components through (that is where the `(i)` icons live). The
+  Explain link was deliberately kept out of the value channel; putting it back
+  inside a value would render as repr text and silently break. If a future
+  feature wants an interactive control *inside* a table row, the renderer needs a
+  real component-aware branch — not another composite value.

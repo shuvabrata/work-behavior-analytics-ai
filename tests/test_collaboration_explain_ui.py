@@ -13,7 +13,6 @@ from typing import Any
 import pytest
 from dash.exceptions import PreventUpdate
 
-from ui import api_client
 from ui.api_client import ApiError
 from ui.components import collaboration_explain as explain_ui
 from ui.components.collaboration_explain import (

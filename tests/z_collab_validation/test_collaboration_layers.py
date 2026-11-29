@@ -25,6 +25,13 @@ from api.settings import settings
 
 pytestmark = [pytest.mark.integration, pytest.mark.neo4j]
 
+#: A warm explain query must return well inside this bound. Before the pair
+#: predicate was pushed into each MATCH, a heavy pair took ~8 s because every
+#: pair in the graph was expanded before the filter; the fix bounds it to the two
+#: requested people. The bound is deliberately loose (a warm run is ~40 ms) so it
+#: catches a regression to whole-graph expansion without flaking on a slow host.
+_HEAVY_QUERY_BOUND_MS = 2000
+
 _QUERY_PATH = (
     Path(__file__).resolve().parent.parent.parent
     / "src"
@@ -184,4 +191,92 @@ def test_explain_query_isolates_each_layer(layer: str, track_result):
     assert passed, (
         f"Explain query returned no evidence for layer '{layer}' on pair "
         f"{person_a} / {person_b} that the scoring query does report."
+    )
+
+
+def _explain_params(person_a: str, person_b: str) -> dict[str, Any]:
+    """The explain query's bound params for a pair, minus the output-only gates."""
+    config = CollaborationNetworkConfig.from_query_values(
+        {"lookback_days": 90, "min_pair_score": 1, "exclude_bots": True}
+    )
+    params = {
+        key: value
+        for key, value in config.to_cypher_parameters().items()
+        if key not in {"min_pair_score", "exclude_bots", "focus_id"}
+    }
+    params.update(person_a=person_a, person_b=person_b, artifact_limit=25)
+    return params
+
+
+def _time_explain(query: str, person_a: str, person_b: str) -> tuple[int, int]:
+    """Run the explain query for a pair once the plan cache is warm."""
+    params = _explain_params(person_a, person_b)
+    execute_cypher_query(query, timeout=settings.NEO4J_QUERY_TIMEOUT, parameters=params)
+    t0 = time.time()
+    records = execute_cypher_query(
+        query, timeout=settings.NEO4J_QUERY_TIMEOUT, parameters=params
+    )
+    return int((time.time() - t0) * 1000), len(records)
+
+
+def test_explain_query_filters_before_expanding(track_result):
+    """The pair predicate is inside each MATCH, so a nonexistent pair is not
+    slower than a heavy one.
+
+    The defect this guards: with the predicate applied only *after* the
+    traversal, Neo4j expands every pair in the graph before filtering, so a
+    nonexistent pair costs the same as (or more than) a heavy real pair. Once
+    the filter is inside the MATCH, a nonexistent pair short-circuits and comes
+    back at least as fast as any real pair.
+    """
+    scoring_query = _QUERY_PATH.read_text(encoding="utf-8")
+    scoring_config = CollaborationNetworkConfig.from_query_values(
+        {"lookback_days": 90, "min_pair_score": 0, "exclude_bots": False}
+    )
+    rows = execute_cypher_query(
+        scoring_query,
+        timeout=settings.NEO4J_QUERY_TIMEOUT,
+        parameters=scoring_config.to_cypher_parameters(),
+    )
+    if not rows:
+        pytest.skip("no collaboration pairs in the graph to time")
+
+    heaviest = max(rows, key=lambda r: float(r["total_collaboration_score"]))
+    heavy_a = str(heaviest["person1_wba_id"])
+    heavy_b = str(heaviest["person2_wba_id"])
+
+    query = load_collaboration_explain_query()
+    heavy_ms, heavy_rows = _time_explain(query, heavy_a, heavy_b)
+    missing_ms, missing_rows = _time_explain(
+        query, "nonexistent-person-aaa", "nonexistent-person-bbb"
+    )
+
+    passed = (
+        missing_ms <= heavy_ms
+        and missing_rows == 0
+        and heavy_rows > 0
+        and heavy_ms < _HEAVY_QUERY_BOUND_MS
+    )
+    track_result({
+        "layer": "(latency)",
+        "status": "PASS" if passed else "FAIL",
+        "row_count": heavy_rows,
+        "elapsed_ms": heavy_ms,
+        "message": (
+            f"heavy={heavy_ms}ms ({heavy_a}/{heavy_b}), "
+            f"nonexistent={missing_ms}ms, missing_faster={missing_ms <= heavy_ms}, "
+            f"bound={_HEAVY_QUERY_BOUND_MS}ms"
+        ),
+    })
+
+    assert missing_rows == 0 and heavy_rows > 0, (
+        f"heavy pair returned {heavy_rows} rows, nonexistent {missing_rows}"
+    )
+    assert missing_ms <= heavy_ms, (
+        f"nonexistent pair took {missing_ms}ms, heavy pair {heavy_ms}ms — "
+        "the pair filter is not bounding the expansion inside the MATCH"
+    )
+    assert heavy_ms < _HEAVY_QUERY_BOUND_MS, (
+        f"heavy pair took {heavy_ms}ms, over the {_HEAVY_QUERY_BOUND_MS}ms bound — "
+        "the pair filter is not bounding the expansion"
     )

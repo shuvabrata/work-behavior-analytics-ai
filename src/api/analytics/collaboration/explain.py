@@ -15,6 +15,8 @@ single place the arithmetic exists.
 import math
 from typing import Any, Dict, Iterable, List, Literal, Mapping, cast
 
+from api.api.graph.v1.model import ExplainArtifact, ExplainLayer, ExplainRole
+from common.logger import logger
 from domain.collaboration.config import (
     LAYER_DAMPING,
     LAYER_LABELS,
@@ -22,7 +24,6 @@ from domain.collaboration.config import (
     LAYER_UNITS,
     CollaborationNetworkConfig,
 )
-from api.api.graph.v1.model import ExplainArtifact, ExplainLayer, ExplainRole
 
 OUTPUT_ONLY_GATES: tuple[str, str, str] = ("min_pair_score", "exclude_bots", "focus_id")
 """Gates the explain query accepts and reports but never binds.
@@ -96,10 +97,12 @@ def build_layer_breakdown(
         else:
             sub_score = math.log(raw + 1) * weight
 
-        assert artifacts_total <= evidence_count, (
-            f"layer '{layer}' reported {artifacts_total} distinct artifacts against "
-            f"{evidence_count} evidence — a distinct count can never exceed the raw count"
-        )
+        if artifacts_total > evidence_count:
+            logger.warning(
+                f"Explain layer '{layer}': {artifacts_total} distinct artifacts reported "
+                f"against {evidence_count} evidence — the distinct count should never exceed "
+                f"the raw count; carrying the row through as returned"
+            )
 
         breakdown.append(
             ExplainLayer(

@@ -178,6 +178,24 @@ def test_artifacts_total_never_exceeds_evidence_count() -> None:
     assert over == []
 
 
+def test_artifacts_total_above_evidence_is_carried_through_not_raised() -> None:
+    """The distinct count exceeding the raw count is a property of whatever
+    Neo4j returns, not a programmer invariant — so it must not raise. The row is
+    carried through with both numbers exactly as reported."""
+    records = [
+        _layer_record("shared_file_commits", evidence_count=2, artifacts_total=5)
+    ]
+    breakdown = {
+        layer.key: layer for layer in build_layer_breakdown(records, _config())
+    }
+
+    layer = breakdown["shared_file_commits"]
+    assert layer.evidence_count == 2
+    assert layer.artifacts_total == 5
+    # sub_score still derives from evidence_count, not the rewritten distinct count.
+    assert layer.sub_score == math.log(2 + 1) * _config().weights["shared_file_commits"]
+
+
 def test_distinct_layers_have_equality_but_plain_count_layer_may_diverge() -> None:
     """Equality for DISTINCT layers; a measured divergence for a plain-count layer survives."""
     records = [_layer_record(layer, evidence_count=4) for layer in _DISTINCT_LAYERS]

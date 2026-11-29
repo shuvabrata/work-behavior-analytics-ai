@@ -1066,6 +1066,7 @@ initially; a toggle needs the extra callback, which is what the plan's §3b pros
 
 **3b-iv. Tests that would have caught both defects.** These are the point of the
 round, not an afterthought:
+
 - The disclosure: assert a layer with artifacts renders its list **collapsed**
   (the collapsed container is present with `is_open=False`), and that the
   pattern-matching toggle callback is registered and flips it. An assertion that
@@ -1079,12 +1080,33 @@ round, not an afterthought:
   from `{prefix}-explain-link.n_clicks` to `{prefix}-explain-modal.is_open`, and
   that the **server** callback no longer outputs `is_open`.
 
+**3b-v. Replace the `assert` on the artifact invariant with a logged warning.**
+`src/api/analytics/collaboration/explain.py` asserts
+`artifacts_total <= evidence_count`. It is the only `assert` in all of `src/`, and
+it is the wrong tool for the job: the condition is a property of whatever Neo4j
+returns for arbitrary graph data, not a programmer invariant, so the check should
+not be able to disappear under `python -O` and should not surface as a bare
+`AssertionError` with no layer context. It also interferes with the plan's own
+`test_artifacts_total_never_exceeds_evidence_count`, which builds deliberately
+divergent records — the test should see a clean condition, not an exception raised
+from inside the function under test.
+
+Replace it with a `warning`-level log through `common.logger`, carrying the layer
+key and both counts, and carry the row through as returned. Warning rather than
+error: the response is still usable, and the number is what the query produced.
+
+Note for whoever reviews the gates: bandit does flag this as **B101 (Low)**, but
+CI runs `bandit -lll`, which reports only High severity — so this passes the gate
+today and is not a CI failure. The change is for correctness of design, not to
+turn a gate green.
+
 **Gate 3b:** all four static gates green, the unit suite green, the reconciliation
 invariant still exact, the nonexistent pair measurably faster than the heavy one,
-and the operator confirms in the browser that (a) the modal opens immediately on
-click with a visible spinner, (b) layers expand and collapse, (c) `total_weight`
-equals the edge's displayed `weight`, (d) no link on a node, and (e) clicking a
-different edge does not re-open the modal.
+no `assert` remaining in `src/api/analytics/collaboration/explain.py`, and the
+operator confirms in the browser that (a) the modal opens immediately on click with
+a visible spinner, (b) layers expand and collapse, (c) `total_weight` equals the
+edge's displayed `weight`, (d) no link on a node, and (e) clicking a different edge
+does not re-open the modal.
 
 ---
 

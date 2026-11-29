@@ -328,8 +328,6 @@ def register_explain_modal_callbacks(
         body with a stubbed transport rather than inferring behaviour from its
         structure.
     """
-    from dash import callback, clientside_callback  # pylint: disable=import-outside-toplevel
-
     clientside_callback(
         """
         function(n_clicks) {

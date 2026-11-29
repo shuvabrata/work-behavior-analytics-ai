@@ -1100,6 +1100,124 @@ CI runs `bandit -lll`, which reports only High severity — so this passes the g
 today and is not a CI failure. The change is for correctness of design, not to
 turn a gate green.
 
+**3b-vi. Render only the layers that contribute (operator decision, 2026-11-29).**
+`build_explain_content` currently renders all 18 layer rows, including the ones
+whose `sub_score` is `0.0`. The operator has decided the modal should show only
+contributing layers — a wall of "0 issues × 2.0 = 0.0" rows buries the handful that
+actually explain the weight.
+
+- Filter with the **same predicate the total line already uses**
+  (`float(layer.get("sub_score", 0.0)) > 0`), so the count in "Sum of the N layer
+  contribution(s) below" can never disagree with the number of rows rendered.
+- **This is a display filter only.** The endpoint keeps returning all 18 layers
+  (decision 7 stands at the API boundary), and the reconciliation arithmetic is
+  untouched. `build_layer_breakdown` does not change.
+- **Preserve the information that something was hidden.** Add a muted footer line
+  when layers were filtered out, naming how many and why — e.g. "5 layers with no
+  contribution hidden (4 with no activity, 1 disabled)". Without it a reader
+  cannot tell a complete list from a truncated one, which is the failure mode
+  decision 7's all-18-always rule existed to prevent.
+- **A zero-evidence pair still needs a body.** If *every* layer has `sub_score`
+  `0.0`, the filter would render an empty modal. Render an explicit "no
+  contribution" message in that case instead of a blank body.
+- **Update the three tests that pin the old behaviour**, do not delete them:
+  - `test_render_all_layers_present` — rewrite to assert that all 18
+    *non-zero* layers are present and zero-score ones are absent.
+  - `test_render_zero_count_layer_is_present` — invert: a zero-count layer must
+    now be **absent**, and the hidden-count footer present.
+  - `test_render_disabled_layer_says_disabled` — a disabled layer is filtered out
+    of the body; assert it is counted in the footer's "disabled" tally instead.
+  Add a test for the all-zero case rendering the explicit message.
+
+  This supersedes decision 7's "all 18 always present" **at the UI layer only**.
+  Decision 7 remains true of the API response.
+
+**3b-vii. Colour the modal's layers and artifacts by node type (operator decision,
+2026-11-29).** The modal is the only surface that ignores the app's type-colour
+language. The operator reviewed and chose **accent bar + dot**.
+
+The colours already exist — do not invent any. `src/domain/theme_tokens.py`
+defines `graph.node.<type>` for every type, and two surfaces consume them:
+
+- the graph via `build_cytoscape_stylesheet()` in `src/ui/graph_styles.py`
+  (selectors `node[nodeType = "X"]`),
+- search via `_ENTITY_TYPE_BADGE_COLORS` in `src/ui/pages/search.py`, which reads
+  the same `TOKENS` dict imported from `ui.styles` and overlays user overrides
+  from `/api/v1/graph-themes/effective`.
+
+Every `kind` the explain query emits already has a token — **zero new colours**:
+
+| kind | token |
+|---|---|
+| `Issue` | `graph.node.issue` |
+| `PullRequest` | `graph.node.pull_request` |
+| `File` | `graph.node.file` |
+| `Sprint` | `graph.node.sprint` |
+| `Epic` | `graph.node.epic` |
+| `Initiative` | `graph.node.initiative` |
+| `Page` | `graph.node.page` |
+| `Blogpost` | `graph.node.blogpost` |
+
+Implementation in `src/ui/components/collaboration_explain.py`:
+
+- Add `_ARTIFACT_KIND_COLORS: dict[str, str]` mirroring search's dict, built from
+  `TOKENS["graph.node.<type>"]`, plus `_artifact_kind_color(kind)` falling back to
+  `TOKENS["graph.node.default"]` for an unknown kind.
+- **Accent bar** — a 4px left border on each layer row, coloured by the layer's
+  **dominant kind** (the most common `kind` among that layer's artifacts, falling
+  back to the default when it has none). Dominant rather than "first" because the
+  polymorphic layers emit two kinds in one row (`Page`/`Blogpost` and
+  `Epic`/`Initiative`), so a single fixed colour would be wrong for some rows.
+- **Dot** — a 10px inline-block circle before each artifact line, coloured by
+  that artifact's own `kind`. This is the exact part; the bar is only the summary.
+- Do **not** fill rows with the colour and do **not** colour the label text:
+  `graph.node.label` is white (`#f4f7fb`) because those fills are vivid, so a fill
+  would put white text on e.g. `#EAB308` and fail contrast, and a full-width fill
+  fights the Executive Dashboard's restrained aesthetic. Colour carries the type;
+  the text keeps the meaning, so the scheme degrades gracefully for colourblind
+  readers.
+- **Theme:** read the static `TOKENS` snapshot; do not add the effective-theme
+  fetch. Verified: all 16 node fills are **identical** in `executive-light` and
+  `executive-dark` (only `graph.node.default` differs, `#B8B8B8` vs `#7f8fa3`), so
+  a static read is already correct for both themes and avoids a fetch inside a
+  modal that must feel instant. If per-user graph-theme overrides are wanted later,
+  that is the point to add the fetch — and it should reuse search's resolution
+  rather than a second copy.
+
+**Extend `tests/test_search_node_color_consistency.py`** so the modal cannot drift
+from the graph and search. It already enforces "every `nodeType` with a stylesheet
+selector has an identical colour in search's dict"; add that every `kind` the
+explain query emits has an entry in `_ARTIFACT_KIND_COLORS`, and that each entry
+equals the corresponding `TOKENS` value. All three surfaces then fail together on a
+palette change. This is the invariant that makes the scheme maintainable rather
+than three hardcoded lists.
+
+**3b-viii. Fix the hidden-layer footer's mislabel (found at review).** `_hidden_layers_
+footer` splits hidden layers into only two buckets — `disabled` (from `enabled`) and
+everything else as "with no activity". A layer can have **real activity and still
+contribute zero**, because its weight is `0.0`: the route declares
+`w_*: float = Query(default=..., ge=0)`, so `?w_shared_file_commits=0` is a
+legitimate caller config. Demonstrated: a layer with `evidence_count=12`,
+`weight=0.0`, `sub_score=0.0` renders "1 layer(s) with no contribution hidden (1
+with no activity)" — which is untrue about that data, and is the modal telling the
+user something false about their own graph.
+
+Split it into three buckets using the same `_contributes` predicate already
+defined plus `weight == 0`:
+
+- `disabled` — not in `enabled_layers`,
+- `zero weight` — enabled, `weight == 0`,
+- `no activity` — enabled, non-zero weight, `evidence_count == 0`.
+
+Only claim "with no activity" when the evidence count really is zero. Update the
+affected footer tests and add a case for the zero-weight-with-activity layer
+asserting it is *not* reported as having no activity.
+
+**Gate 3b-vii/viii:** all four static gates green; the five-suite command green;
+the colour-consistency test covers all three surfaces and passes; a rendered layer
+row carries its accent bar and each artifact its dot from the right token; and the
+footer never reports a layer with evidence as having "no activity".
+
 **Gate 3b:** all four static gates green, the unit suite green, the reconciliation
 invariant still exact, the nonexistent pair measurably faster than the heavy one,
 no `assert` remaining in `src/api/analytics/collaboration/explain.py`, and the
@@ -1110,7 +1228,66 @@ does not re-open the modal.
 
 #### Gate 3b record — REVISE (2026-11-29)
 
-All five sub-steps landed uncommitted on `feature/explain-edge`. The three
+**3b-vii (colour by node type) and 3b-viii (footer mislabel) accepted.** Verified
+by the reviewer on the real `herosjourney/leon1418` pair:
+
+- All 8 kind colours equal their `TOKENS` values exactly, on the real rendered
+  output, not just in the dict: `Issue #EF4444`, `PullRequest #EAB308`,
+  `File #D946EF`, `Sprint #F97316`, `Epic #8B5CF6`, `Initiative #6366F1`,
+  `Page #F43F5E`, `Blogpost #A855F7`.
+- 4 accent bars and 79 dots rendered; bar colours `{#EAB308, #D946EF}` — i.e. the
+  three PR layers correctly share yellow and the file layer is magenta. No row
+  fills and no coloured label text, so the white-on-vivid contrast trap is avoided.
+- The footer is truthful in all four cases, including the mislabel found at review:
+
+  | case | footer |
+  |---|---|
+  | `evidence_count=12`, `weight=0.0` | `1 zero weight` — **not** "no activity" |
+  | `evidence_count=0`, weight 5.0 | `1 with no activity` |
+  | `enabled=False` | `1 disabled` |
+  | all three mixed | `1 with no activity, 1 zero weight, 1 disabled` |
+
+- The drift test is real, not vacuous: `_explain_query_kinds()` parses exactly
+  `{Blogpost, Epic, File, Initiative, Issue, Page, PullRequest, Sprint}` out of
+  `collaboration_explain.cypher`, and both new tests are collected by pytest
+  (`test_explain_modal_covers_every_query_kind`,
+  `test_explain_modal_colors_match_tokens`). The graph↔search↔modal invariant is
+  now enforced in one place.
+- Six-suite command → **202 passed**; mypy 348 files clean; pylint 10.00/10;
+  bandit High: 0; flake8 clean on the changed files.
+
+**Operator's mid-round commits:** `898b6544` (Step 3 take 1), `a6c74836`
+(Improvement in loading modal), `a4a5f105` (test). The colour and footer work is
+uncommitted on top.
+
+**3b-vi (hide non-contributing layers) accepted.** Verified by the reviewer:
+`pytest tests/test_collaboration_explain_ui.py -q` → **37 passed**; the five-suite
+command → **189 passed**; mypy 348 files clean; pylint 10.00/10; bandit High: 0.
+The filter uses the same `_contributes` predicate the total line uses, so the row
+count and the "Sum of the N contribution(s)" count cannot disagree, and the three
+tests pinning the old all-18 behaviour were updated rather than deleted (extended
+by a non-vacuity check on `_contributes`).
+
+**A fourth defect found at review — the footer mislabels layers that have
+activity.** `_hidden_layers_footer` buckets hidden layers as `disabled` or "with
+no activity", but a layer can have real evidence and still contribute zero because
+its **weight is `0.0`** — a legitimate caller config, since the route declares
+`w_*: float = Query(default=..., ge=0)`. Demonstrated by the reviewer: a layer with
+`evidence_count=12`, `weight=0.0`, `sub_score=0.0` renders
+
+```
+1 layer(s) with no contribution hidden (1 with no activity)
+```
+
+which is false about that data. Scoped as **3b-viii** (three-way split of
+`disabled` / `zero weight` / `no activity`).
+
+**3b-vii (colour by node type)** is the operator's decision from 2026-11-29,
+reviewed and approved as **accent bar + dot**. Scoped above; no new colours are
+introduced, and the colour-consistency test is extended to cover the modal so the
+graph, search and the modal cannot drift apart.
+
+All earlier sub-steps landed uncommitted on `feature/explain-edge`. The three
 substantive fixes are correct and were verified independently by the reviewer:
 
 - **Latency (3b-ii).** The 18 MATCH-level predicates are present

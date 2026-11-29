@@ -36,6 +36,7 @@ from ui.styles import (
     FONT_SIZE_XSMALL,
     FONT_SIZE_XTINY,
     FONT_WEIGHT_SEMIBOLD,
+    TOKENS,
 )
 
 #: The per-layer artifact cap the modal requests.  Matches the endpoint's own
@@ -43,6 +44,47 @@ from ui.styles import (
 EXPLAIN_ARTIFACT_LIMIT = 25
 
 EXPLAIN_PATH = "/api/v1/graph/collaboration-network/explain"
+
+#: Artifact kind -> node fill colour, mirroring the search page's badge map.
+#: Every ``kind`` the explain query emits already has a token, so no colour is
+#: invented here.  The static ``TOKENS`` snapshot is used, not the effective
+#: theme: the node fills are identical in both themes (only
+#: ``graph.node.default`` differs), and the modal must render without a fetch.
+_ARTIFACT_KIND_COLORS: dict[str, str] = {
+    "Issue": TOKENS["graph.node.issue"],
+    "PullRequest": TOKENS["graph.node.pull_request"],
+    "File": TOKENS["graph.node.file"],
+    "Sprint": TOKENS["graph.node.sprint"],
+    "Epic": TOKENS["graph.node.epic"],
+    "Initiative": TOKENS["graph.node.initiative"],
+    "Page": TOKENS["graph.node.page"],
+    "Blogpost": TOKENS["graph.node.blogpost"],
+}
+
+_DEFAULT_KIND_COLOR = TOKENS["graph.node.default"]
+
+
+def _artifact_kind_color(kind: str) -> str:
+    """The node fill colour for an artifact kind, falling back to the default."""
+    return _ARTIFACT_KIND_COLORS.get(kind, _DEFAULT_KIND_COLOR)
+
+
+def _dominant_kind_color(layer: dict[str, Any]) -> str:
+    """The colour for a layer's accent bar — its most common artifact kind.
+
+    Dominant, not first: the polymorphic layers emit two kinds in one row
+    (Page/Blogpost, Epic/Initiative), so a fixed per-layer colour would be wrong
+    for some rows.
+    """
+    counts: dict[str, int] = {}
+    for artifact in layer.get("artifacts") or []:
+        kind = str(artifact.get("kind", ""))
+        counts[kind] = counts.get(kind, 0) + 1
+    if not counts:
+        return _DEFAULT_KIND_COLOR
+    dominant = max(counts, key=lambda kind: counts[kind])
+    return _artifact_kind_color(dominant)
+
 
 _LAYER_ROW_STYLE = {
     "borderBottom": "1px solid var(--color-border-light)",
@@ -121,6 +163,21 @@ def _layer_toggle_id(prefix: str, layer_key: str) -> dict[str, str]:
     return {"type": f"{prefix}-explain-layer-toggle", "layer": layer_key}
 
 
+def _artifact_dot(kind: str) -> html.Span:
+    """A 10px circle before an artifact line, coloured by that artifact's kind."""
+    return html.Span(
+        style={
+            "display": "inline-block",
+            "width": "10px",
+            "height": "10px",
+            "borderRadius": "50%",
+            "backgroundColor": _artifact_kind_color(kind),
+            "marginRight": "6px",
+            "flex": "0 0 auto",
+        }
+    )
+
+
 def _layer_row(layer: dict[str, Any], prefix: str) -> html.Div:
     """Render one layer row with its expandable artifact disclosure.
 
@@ -128,7 +185,8 @@ def _layer_row(layer: dict[str, Any], prefix: str) -> html.Div:
     :class:`~dash_bootstrap_components.Collapse`; the row summary is a link-style
     toggle carrying the pattern-matching id ``{prefix}-explain-layer-toggle``.
     A layer with no artifacts renders the summary alone — there is nothing to
-    disclose.
+    disclose. The row carries a 4px accent bar coloured by its dominant artifact
+    kind; each artifact line carries a dot in its own kind's colour.
     """
     enabled = bool(layer.get("enabled", True))
     evidence_count = int(layer.get("evidence_count", 0))
@@ -159,14 +217,24 @@ def _layer_row(layer: dict[str, Any], prefix: str) -> html.Div:
         style={**_LAYER_ROW_STYLE, **({"color": summary_color} if summary_color else {})},
     )
 
+    row_style = {
+        "borderLeft": f"4px solid {_dominant_kind_color(layer)}",
+        "paddingLeft": "10px",
+    }
+
     artifacts = layer.get("artifacts") or []
     if not artifacts:
-        return html.Div(summary)
+        return html.Div(summary, style=row_style)
 
     lines: list[Any] = [
         html.Div(
-            _artifact_line(artifact),
-            style={"fontSize": FONT_SIZE_XSMALL, "padding": "2px 0 2px 12px"},
+            [_artifact_dot(str(artifact.get("kind", ""))), _artifact_line(artifact)],
+            style={
+                "fontSize": FONT_SIZE_XSMALL,
+                "padding": "2px 0 2px 2px",
+                "display": "flex",
+                "alignItems": "center",
+            },
         )
         for artifact in artifacts
     ]
@@ -197,23 +265,62 @@ def _layer_row(layer: dict[str, Any], prefix: str) -> html.Div:
             html.Div([toggle, html.Div(summary, style={"flex": "1"})],
                      style={"display": "flex", "alignItems": "baseline"}),
             disclosure,
-        ]
+        ],
+        style=row_style,
+    )
+
+
+def _contributes(layer: dict[str, Any]) -> bool:
+    """Whether a layer drove the score — the same test the total line uses."""
+    return float(layer.get("sub_score", 0.0)) > 0
+
+
+def _hidden_layers_footer(hidden: list[dict[str, Any]]) -> str:
+    """One muted line naming what was hidden and why.
+
+    Without it a reader cannot tell a complete list from a filtered one, which is
+    the failure mode the all-18-layers rule existed to prevent. A layer is
+    "with no activity" only when its evidence count is really zero: an enabled
+    layer with a zero weight has real activity and still contributes nothing.
+    """
+    disabled = 0
+    zero_weight = 0
+    no_activity = 0
+    for layer in hidden:
+        if not bool(layer.get("enabled", True)):
+            disabled += 1
+        elif float(layer.get("weight", 0.0)) == 0:
+            zero_weight += 1
+        else:
+            no_activity += 1
+    parts = []
+    if no_activity:
+        parts.append(f"{no_activity} with no activity")
+    if zero_weight:
+        parts.append(f"{zero_weight} zero weight")
+    if disabled:
+        parts.append(f"{disabled} disabled")
+    return (
+        f"{len(hidden)} layer(s) with no contribution hidden "
+        f"({', '.join(parts)})"
     )
 
 
 def build_explain_content(response: Any, prefix: str = "") -> html.Div:
     """Render an explain response as the modal body — a pure function.
 
-    Two levels: the total line and the layer summary rows, each of which
-    expands to its artifacts.  No Dash state, so it is unit-testable on a
-    fabricated response.
+    Two levels: the total line and the contribution rows, each of which expands
+    to its artifacts. Only layers that contribute to the score are rendered; the
+    rest are summarised in a muted footer. No Dash state, so it is unit-testable
+    on a fabricated response.
 
     Args:
         response: A ``CollaborationExplainResponse`` (model or ``model_dump``).
         prefix: The page prefix used for the per-layer toggle and collapse ids.
 
     Returns:
-        An ``html.Div`` with the total line and every layer row.
+        An ``html.Div`` with the total line, the contributing layer rows, and the
+        hidden-layer footer.
     """
     data = _as_dict(response)
     layers = sorted(data.get("layers", []), key=_layer_sort_key)
@@ -224,7 +331,10 @@ def build_explain_content(response: Any, prefix: str = "") -> html.Div:
     b_name = person_b.get("name") or person_b.get("wba_id") or "?"
 
     total_weight = _format_score(data.get("total_weight", 0.0))
-    contributing = sum(1 for layer in layers if float(layer.get("sub_score", 0.0)) > 0)
+    # The rendered set and the "N layer contribution(s)" count use the same
+    # predicate, so the total line can never disagree with the rows below it.
+    contributing_layers = [layer for layer in layers if _contributes(layer)]
+    hidden_layers = [layer for layer in layers if not _contributes(layer)]
 
     total_block = html.Div(
         [
@@ -237,7 +347,7 @@ def build_explain_content(response: Any, prefix: str = "") -> html.Div:
                 style={"fontWeight": FONT_WEIGHT_SEMIBOLD, "color": COLOR_NAVY},
             ),
             html.Div(
-                f"Sum of the {contributing} layer contribution(s) below. "
+                f"Sum of the {len(contributing_layers)} layer contribution(s) below. "
                 "This is the raw collaboration score — the edge's weight. "
                 "It is not the 0-100 normalized weight shown separately.",
                 style={**_MUTED_STYLE, "fontSize": FONT_SIZE_XTINY},
@@ -246,7 +356,26 @@ def build_explain_content(response: Any, prefix: str = "") -> html.Div:
         style={"marginBottom": "12px"},
     )
 
-    return html.Div([total_block] + [_layer_row(layer, prefix) for layer in layers])
+    if not contributing_layers:
+        body: list[Any] = [
+            total_block,
+            html.Div(
+                "No layer contributed to this pair's score.",
+                style={**_MUTED_STYLE, "fontSize": FONT_SIZE_XSMALL},
+            ),
+        ]
+    else:
+        body = [total_block] + [_layer_row(layer, prefix) for layer in contributing_layers]
+
+    if hidden_layers:
+        body.append(
+            html.Div(
+                _hidden_layers_footer(hidden_layers),
+                style={**_MUTED_STYLE, "fontSize": FONT_SIZE_XTINY, "marginTop": "10px"},
+            )
+        )
+
+    return html.Div(body)
 
 
 def build_explain_modal(id_prefix: str) -> dbc.Modal:

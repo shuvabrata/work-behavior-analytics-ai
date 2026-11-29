@@ -149,11 +149,16 @@ def test_modal_body_is_wrapped_in_loading() -> None:
 # ---------------------------------------------------------------------------
 
 def test_render_all_layers_present() -> None:
+    """Every layer with a non-zero contribution is rendered; zero-score ones are
+    not rows in the body but are accounted for in the hidden footer."""
     layers = [_layer(f"layer_{i}", sub_score=float(i)) for i in range(18)]
     div = build_explain_content(_response(layers, total_weight=sum(range(18))))
     text = _text(div)
-    for i in range(18):
+    for i in range(1, 18):
         assert f"Layer {i}" in text
+    # layer_0 has sub_score 0.0 — filtered from the body.
+    assert "Layer 0 " not in text
+    assert "hidden" in text
 
 
 def test_render_shows_total_and_names() -> None:
@@ -181,18 +186,47 @@ def test_render_row_shows_count_times_weight() -> None:
     assert "× 3.0 = 9.0" in text
 
 
-def test_render_zero_count_layer_is_present() -> None:
+def test_render_zero_count_layer_is_absent_and_counted_in_footer() -> None:
     layer = _layer("epic_overlap", evidence_count=0, weight=1.0, sub_score=0.0, unit="epics")
     div = build_explain_content(_response([layer], total_weight=0.0))
     text = _text(div)
-    assert "Epic Overlap" in text
-    assert "0 epics" in text
+    assert "Epic Overlap" not in text
+    assert "1 layer(s) with no contribution hidden" in text
+    assert "1 with no activity" in text
 
 
-def test_render_disabled_layer_says_disabled() -> None:
+def test_render_zero_weight_layer_with_activity_is_not_reported_as_no_activity() -> None:
+    """A layer with real evidence but a 0.0 weight contributes nothing yet has
+    activity — claiming "no activity" would tell the user something untrue about
+    their own graph."""
+    layer = _layer("shared_file_commits", evidence_count=12, weight=0.0, sub_score=0.0)
+    div = build_explain_content(_response([layer], total_weight=0.0))
+    text = _text(div)
+    assert "Shared File Commits" not in text
+    assert "1 layer(s) with no contribution hidden" in text
+    assert "1 zero weight" in text
+    assert "no activity" not in text
+
+
+def test_render_disabled_layer_is_hidden_but_tallied() -> None:
+    """A disabled layer is filtered from the body and counted in the footer's
+    disabled tally — it must not silently vanish with no record."""
     layer = _layer("epic_overlap", evidence_count=0, enabled=False, sub_score=0.0)
     div = build_explain_content(_response([layer], total_weight=0.0))
-    assert "disabled" in _text(div)
+    text = _text(div)
+    assert "Epic Overlap" not in text
+    assert "1 layer(s) with no contribution hidden" in text
+    assert "1 disabled" in text
+
+
+def test_render_all_zero_pair_renders_explicit_message() -> None:
+    """An all-zero pair filters to nothing; the modal must say so rather than
+    render an empty body."""
+    layers = [_layer(f"layer_{i}", evidence_count=0, sub_score=0.0) for i in range(3)]
+    div = build_explain_content(_response(layers, total_weight=0.0))
+    text = _text(div)
+    assert "No layer contributed to this pair's score." in text
+    assert "hidden" in text
 
 
 def test_render_roles_appear_on_artifact() -> None:
@@ -208,6 +242,60 @@ def test_render_roles_appear_on_artifact() -> None:
     assert "Fix the bug" in text
     assert "reviewer" in text
     assert "author" in text
+
+
+def _style_values(component: Any, key: str) -> list[str]:
+    return [
+        c.style[key] for c in _iter(component)
+        if getattr(c, "style", None) and key in c.style
+    ]
+
+
+def test_row_accent_bar_uses_artifact_kind_colour() -> None:
+    """A layer row carries a 4px left border coloured by its dominant kind."""
+    from ui.styles import TOKENS
+
+    artifacts = [
+        {"kind": "PullRequest", "wba_id": f"p{i}", "label": f"PR {i}", "roles": None}
+        for i in range(2)
+    ]
+    layer = _layer("pr_reviews", evidence_count=2, sub_score=6.0, artifacts=artifacts)
+    div = build_explain_content(_response([layer], total_weight=6.0), prefix="collab")
+
+    borders = _style_values(div, "borderLeft")
+    assert f"4px solid {TOKENS['graph.node.pull_request']}" in borders
+
+
+def test_artifact_dot_uses_own_kind_colour() -> None:
+    """Each artifact line carries a dot coloured by that artifact's own kind."""
+    from ui.styles import TOKENS
+
+    artifacts = [
+        {"kind": "Page", "wba_id": "p1", "label": "Doc", "roles": None},
+        {"kind": "Blogpost", "wba_id": "b1", "label": "Post", "roles": None},
+    ]
+    layer = _layer("confluence_co_authorship", evidence_count=2, sub_score=4.0, artifacts=artifacts)
+    div = build_explain_content(_response([layer], total_weight=4.0), prefix="collab")
+
+    dot_colors = set(_style_values(div, "backgroundColor"))
+    assert TOKENS["graph.node.page"] in dot_colors
+    assert TOKENS["graph.node.blogpost"] in dot_colors
+
+
+def test_row_accent_bar_uses_dominant_kind_for_polymorphic_layer() -> None:
+    """The polymorphic layers emit two kinds; the bar must follow the majority."""
+    from ui.styles import TOKENS
+
+    artifacts = [
+        {"kind": "Page", "wba_id": f"p{i}", "label": f"p{i}", "roles": None}
+        for i in range(2)
+    ] + [{"kind": "Blogpost", "wba_id": "b1", "label": "b1", "roles": None}]
+    layer = _layer("confluence_co_authorship", evidence_count=3, sub_score=3.0, artifacts=artifacts)
+    div = build_explain_content(_response([layer], total_weight=3.0), prefix="collab")
+
+    borders = _style_values(div, "borderLeft")
+    assert f"4px solid {TOKENS['graph.node.page']}" in borders
+    assert f"4px solid {TOKENS['graph.node.blogpost']}" not in borders
 
 
 def test_render_truncated_layer_shows_footer() -> None:

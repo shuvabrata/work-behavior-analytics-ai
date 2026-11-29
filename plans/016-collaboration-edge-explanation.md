@@ -2,9 +2,58 @@
 
 ## Status
 
-IN PROGRESS — **Steps 1 and 2 COMPLETE** (2026-11-29); Steps 3–4 not started.
-Two phases: the explain API (phase 1), then the UI that consumes it (phase 2).
-Phase 2 depends on phase 1 landing.
+IN PROGRESS — **Steps 1 and 2 COMPLETE**; **Step 3 landed but REVISE** (two
+defects, being fixed as Step 3b); Step 4 not started. Two phases: the explain API
+(phase 1), then the UI that consumes it (phase 2). Phase 2 depends on phase 1
+landing.
+
+### Gate 3 record — REVISE (2026-11-29)
+
+Step 3 landed in the working tree, uncommitted, on `feature/explain-edge`.
+Functionally complete but **two defects**, both found after the operator ran the
+UI in a browser.
+
+**What holds.** Link scoping is genuinely pinned by `tests/test_shared_graph_components.py`
+in all four directions (present when enabled; absent by default; absent when
+disabled; absent on a node even when enabled), plus prefix-verbatim and the
+`ValueError`. The wiring tests assert `GLOBAL_CALLBACK_MAP` registration and walk
+the layout tree for exact ids. The full unit suite is green (2870 passed, 2
+skipped). `url.search` is read as `State` rather than `Input`, so a filter change
+cannot re-fire the callback with a stale `n_clicks` — a deliberate improvement on
+the plan text, and the right call.
+
+**Defect 1 — "working two-level disclosure" is not implemented.** Done criterion 7
+and decision 12 both require *"expand a row for its artifacts"*. There is no
+`dbc.Collapse`, `html.Details`, chevron, `aria-expanded` or second callback
+anywhere in the three explain modules. Every artifact renders unconditionally:
+measured on the `herosjourney ↔ leon1418` shape, 93 rendered text lines of which
+79 are artifact lines, with zero interactive elements. The suite does not catch
+this — every render test asserts against the *flat* rendering, so it stays green
+while the specified interaction is absent.
+
+**Defect 2 — the modal does not open until the query returns.** The single server
+callback owns `is_open` **and** the body, so `dbc.Modal(is_open=True)` is not
+applied until the whole Neo4j round-trip finishes. Measured: the explain query for
+one pair takes **7–10 s**, so the click appears to do nothing for that whole
+period. `dcc.Loading` cannot help here — the spinner only fires for components
+*inside* its subtree, and it is gated on the same round trip that opens the modal.
+
+**The latency is a query defect, not a slow API.** The pair predicate is applied
+*after* each block's traversal and `WITH`, so Neo4j expands every pair in the graph
+before filtering to the requested one:
+
+| Query | Time |
+|---|---|
+| Heavy real pair (4 layer rows) | 8.74 s |
+| **Nonexistent pair (0 rows)** | **10.44 s** |
+
+A pair with no activity at all costs *more* than a heavy real pair, which is only
+possible if the work is done before the filter is reached. The fix is to push the
+pair restriction into each `MATCH` (`WHERE (personA.id = $person_a AND
+personB.id = $person_b) OR (personA.id = $person_b AND personB.id = $person_a)`)
+so the expansion is bounded to two people's activity.
+
+Fixes are scoped as **Step 3b** below.
 
 ### Gate 2 record (2026-11-29)
 
@@ -953,6 +1002,92 @@ after an Explain does not re-open the modal by itself.
 
 ---
 
+### Step 3b: Fix the two Gate 3 defects
+
+**Goal:** the modal opens on click with a spinner while the query runs, the
+interaction is genuinely two-level, and the click is not gated on a whole-graph
+scan.
+
+**3b-i. Open the modal before the query (the reported symptom).** The server
+callback currently owns `is_open` *and* the body, so the click appears inert for
+the 7–10 s the query takes. Split it:
+
+- Add a **`clientside_callback`** that opens the modal the instant the link is
+  clicked: `Input({prefix}-explain-link, n_clicks)` → `Output({prefix}-explain-modal, is_open)`,
+  returning `true` when `n_clicks` is truthy and `window.dash_clientside.no_update`
+  otherwise. This mirrors the timeline's own
+  `window.dash_clientside.set_props('timeline-detail-modal', {is_open: true})`,
+  which exists for exactly this reason.
+- **Remove that `Output` from the server callback** — a prop cannot have two
+  writers without `allow_duplicate=True`, and the graph page's
+  `expansion-modal.is_open` precedent shows the `allow_duplicate` escape hatch is
+  needed when several callbacks genuinely share it. Here one writer is simpler.
+- The server callback then owns only the body and the store, which also fixes the
+  `no_update` on the store: today a cache hit returns `no_update` for the store,
+  which is correct, but the modal still waited on the round trip to open.
+- Give the body a real loading affordance. `dcc.Loading` is already wrapped
+  around `{prefix}-explain-body`, but it only shows a spinner when a callback
+  *targets a component inside its subtree* — with the body output by the same
+  round trip that used to open the modal, the spinner was effectively never seen.
+  Once the modal opens first, the `dcc.Loading` spinner becomes visible. Verify
+  in the browser that the spinner is actually rendered while the query runs.
+
+**3b-ii. Push the pair predicate into each `MATCH` (the latency).** The predicate
+sits after the traversal, so every pair in the graph is expanded before filtering.
+A pair with *no* activity costs more than a heavy real pair (10.44 s vs 8.74 s),
+which is only possible if the work precedes the filter. In each of the 18 blocks,
+restrict the **person patterns** in the `MATCH` so the expansion is bounded to the
+two requested people, e.g. for layer 1:
+
+```cypher
+MATCH (reporter:Person)-[:REPORTED_BY]-(work:Issue)-[:ASSIGNED_TO]-(assignee:Person)
+WHERE (reporter.id = $person_a AND assignee.id = $person_b)
+   OR (reporter.id = $person_b AND assignee.id = $person_a)
+```
+
+Keep the existing post-canonicalisation predicate as well — it is harmless and it
+keeps the orientation contract readable. Re-measure both pairs afterwards; the
+nonexistent pair must be **faster** than the heavy one, and the heavy pair should
+fall well below its 8.74 s. **The reconciliation invariant must still hold
+exactly** — re-run it for at least three pairs including a divergent layer-2 pair.
+
+This is the highest-value change in the whole plan: it is the difference between a
+feature that feels instant and one that feels broken.
+
+**3b-iii. Implement the two-level disclosure (done criterion 7 / decision 12).**
+Render each layer's artifacts inside a `dbc.Collapse` (`is_open=False` for a layer
+with a non-zero count), toggled by the row summary — a `dbc.Button(color="link")`
+or an `html.A` with a chevron, `n_clicks=0`, id
+`{"type": f"{prefix}-explain-layer-toggle", "layer": <key>}`. Register **one**
+pattern-matching callback in the same registrar that flips that layer's
+`is_open`. Keep `build_explain_content` pure by rendering the collapsed state
+initially; a toggle needs the extra callback, which is what the plan's §3b prose
+("a pure renderer") got wrong — decision 12 is the decision.
+
+**3b-iv. Tests that would have caught both defects.** These are the point of the
+round, not an afterthought:
+- The disclosure: assert a layer with artifacts renders its list **collapsed**
+  (the collapsed container is present with `is_open=False`), and that the
+  pattern-matching toggle callback is registered and flips it. An assertion that
+  the artifacts *exist in the tree* is not enough — that is what passed while the
+  feature was missing.
+- The latency regression: a test asserting the explain query's parameters include
+  the pair **bound into the `MATCH`**, or (better, `neo4j`-marked) a timed check
+  that a nonexistent pair returns faster than a heavy one. The
+  `tests/z_collab_validation/` suite is the right home for the timed one.
+- The modal-open: a test asserting the clientside callback exists and is wired
+  from `{prefix}-explain-link.n_clicks` to `{prefix}-explain-modal.is_open`, and
+  that the **server** callback no longer outputs `is_open`.
+
+**Gate 3b:** all four static gates green, the unit suite green, the reconciliation
+invariant still exact, the nonexistent pair measurably faster than the heavy one,
+and the operator confirms in the browser that (a) the modal opens immediately on
+click with a visible spinner, (b) layers expand and collapse, (c) `total_weight`
+equals the edge's displayed `weight`, (d) no link on a node, and (e) clicking a
+different edge does not re-open the modal.
+
+---
+
 ### Step 4: Docs and the full gate
 
 **4a. Design doc.** In `docs/design/collaboration-network-design.md`:
@@ -1048,6 +1183,16 @@ confirms the feature end to end in the browser.
 
 **`tests/test_authz_matrix.py`** — extend the expected-route set so the new route
 is covered; the suite already fails on a missing entry.
+
+**Route-coverage guards — three files, not one.** The route-coverage surface is
+larger than this plan originally recorded, and only one of the three needs a
+hand edit:
+
+| File | Kind | Edit needed |
+|---|---|---|
+| `tests/test_authz_matrix.py` | dynamic — enumerates `api_operations(app)` | The `matrix.py` entry covers it; its `test_enumeration_is_non_empty` pins a literal operation count and must be bumped (65 → 66). |
+| `tests/test_auth_allowlist.py`, `tests/test_authz_live_401_sweep.py` | dynamic — `api_operations` / live `/openapi.json` | None — auto-covered. |
+| `tests/test_api_get_matrix.py` | **hand-written `ROUTES` inventory** | **Yes.** Add the explain path with its `USER_GRANT` and both required query params. This is the guard that fails when it is forgotten. |
 
 **`tests/z_collab_validation/`** (extend, `integration` + `neo4j`): a per-layer
 explain check that, for one layer enabled at a time, runs the explain query for a

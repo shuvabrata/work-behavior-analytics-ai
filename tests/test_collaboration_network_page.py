@@ -13,6 +13,7 @@ from ui.pages.collaboration_network.layout import (
     _compute_collab_filtered,
     _get_communities,
     _split_elements,
+    get_layout,
 )
 
 
@@ -363,3 +364,48 @@ class TestComputeCollabFilteredCombined:
         _, edges = _split_elements(result)
         assert len(edges) == 3
 
+
+
+# ---------------------------------------------------------------------------
+# Explain modal wiring (plan 016)
+# ---------------------------------------------------------------------------
+
+def _collect_ids(component):
+    """Walk a Dash component tree and collect every component id."""
+    ids = set()
+    stack = [component]
+    while stack:
+        node = stack.pop()
+        node_id = getattr(node, "id", None)
+        if node_id is not None:
+            ids.add(node_id)
+        children = getattr(node, "children", None)
+        if children is None:
+            continue
+        if not isinstance(children, (list, tuple)):
+            children = [children]
+        stack.extend(children)
+    return ids
+
+
+class TestExplainModalWiring:
+    def test_layout_declares_the_prefixed_modal_ids(self):
+        ids = _collect_ids(get_layout())
+        assert "collab-explain-modal" in ids
+        assert "collab-explain-body" in ids
+        assert "collab-explain-store" in ids
+
+    def test_layout_does_not_declare_the_link(self):
+        """The link is emitted by the shared panel inside the details panel, not
+        by the page layout — a duplicate id would raise a Dash error."""
+        assert "collab-explain-link" not in _collect_ids(get_layout())
+
+    def test_explain_callback_is_registered(self):
+        from dash import _callback
+
+        import ui.pages.collaboration_network  # noqa: F401  (registers callbacks)
+
+        assert any(
+            "collab-explain-modal.is_open" in str(key)
+            for key in _callback.GLOBAL_CALLBACK_MAP
+        )

@@ -500,6 +500,65 @@ class TestBuildElementPropertiesContent:
         assert "jira::Issue::PROJ-123" in text
         assert "neo4j-internal-id" not in text
 
+    # --- Explain link scoping (plan 016) ---
+
+    _EDGE = {
+        "id": "collab:a:b",
+        "source": "a",
+        "target": "b",
+        "relType": "COLLABORATES",
+        "elementType": "edge",
+    }
+    _NODE = {
+        "id": "a",
+        "wba_id": "github::Person::a",
+        "label": "Alice",
+        "nodeType": "Person",
+        "elementType": "node",
+    }
+
+    def test_edge_explain_link_present_when_enabled(self):
+        result = build_element_properties_content(
+            self._EDGE, explain_edge_enabled=True, edge_action_prefix="collab"
+        )
+        assert "collab-explain-link" in self._collect_ids(result)
+
+    def test_edge_explain_link_absent_by_default(self):
+        result = build_element_properties_content(self._EDGE)
+        assert "collab-explain-link" not in self._collect_ids(result)
+        assert not any("explain-link" in str(i) for i in self._collect_ids(result))
+
+    def test_edge_explain_link_absent_when_disabled(self):
+        result = build_element_properties_content(
+            self._EDGE, explain_edge_enabled=False, edge_action_prefix="collab"
+        )
+        assert "collab-explain-link" not in self._collect_ids(result)
+
+    def test_node_explain_link_absent_even_when_enabled(self):
+        """The link is edge-branch only; a node must never grow it."""
+        result = build_element_properties_content(
+            self._NODE, explain_edge_enabled=True, edge_action_prefix="collab"
+        )
+        assert "collab-explain-link" not in self._collect_ids(result)
+
+    def test_explain_prefix_is_used_verbatim(self):
+        result = build_element_properties_content(
+            self._EDGE, explain_edge_enabled=True, edge_action_prefix="ego"
+        )
+        assert "ego-explain-link" in self._collect_ids(result)
+
+    def test_explain_enabled_without_prefix_raises(self):
+        with pytest.raises(ValueError):
+            build_element_properties_content(self._EDGE, explain_edge_enabled=True)
+
+    def test_edge_default_output_unchanged(self):
+        """The graph page and timeline call the panel without the new parameters
+        and must get exactly today's output: no appendage beyond the table."""
+        result = build_element_properties_content(self._EDGE)
+        assert len(result.children) == 2
+        text = self._flatten_text(result)
+        assert "Explain" not in text
+
 
 # ---------------------------------------------------------------------------
 # create_time_slider_pair

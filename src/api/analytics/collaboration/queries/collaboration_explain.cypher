@@ -12,8 +12,12 @@
 // in Python per LAYER_DAMPING, so the two authorities (this query and the
 // scoring query) cannot drift on the count.
 //
-// Each block adds, after canonicalisation:
-//   - an orientation-agnostic pair predicate (identical in all 18 blocks),
+// Each block adds:
+//   - a pair predicate inside the MATCH, on the block's own two person
+//     variables, so expansion is bounded to the two requested people rather
+//     than every pair in the graph,
+//   - an orientation-agnostic pair predicate after canonicalisation
+//     (identical in all 18 blocks; the orientation contract),
 //   - a per-layer artifact list, de-duplicated by value and capped at
 //     $artifact_limit,
 //   - artifacts_total, the distinct count of that list,
@@ -30,6 +34,8 @@ MATCH (reporter:Person)-[:REPORTED_BY]-(work:Issue)-[:ASSIGNED_TO]-(assignee:Per
 WHERE $include_reporter_assignee
   AND elementId(reporter) <> elementId(assignee)
   AND work.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((reporter.id = $person_a AND assignee.id = $person_b)
+    OR (reporter.id = $person_b AND assignee.id = $person_a))
 WITH
   CASE WHEN elementId(reporter) < elementId(assignee) THEN reporter ELSE assignee END AS p1,
   CASE WHEN elementId(reporter) < elementId(assignee) THEN assignee ELSE reporter END AS p2,
@@ -54,6 +60,8 @@ MATCH (reviewer:Person)<-[:REVIEWED_BY|REQUESTED_REVIEWER]-(pr:PullRequest)-[:CR
 WHERE $include_pr_reviews
   AND elementId(reviewer) <> elementId(author)
   AND pr.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((reviewer.id = $person_a AND author.id = $person_b)
+    OR (reviewer.id = $person_b AND author.id = $person_a))
 WITH
   CASE WHEN elementId(reviewer) < elementId(author) THEN reviewer ELSE author END AS p1,
   CASE WHEN elementId(reviewer) < elementId(author) THEN author ELSE reviewer END AS p2,
@@ -80,6 +88,8 @@ WHERE $include_shared_file_commits
   AND c1.created_at >= datetime() - duration({days: $lookback_days})
   AND c2.created_at >= datetime() - duration({days: $lookback_days})
   AND NOT any(suffix IN $excluded_file_suffixes WHERE f.name ENDS WITH suffix)
+  AND ((dev1.id = $person_a AND dev2.id = $person_b)
+    OR (dev1.id = $person_b AND dev2.id = $person_a))
 WITH CASE WHEN elementId(dev1) < elementId(dev2) THEN dev1 ELSE dev2 END AS p1,
      CASE WHEN elementId(dev1) < elementId(dev2) THEN dev2 ELSE dev1 END AS p2, f
 WHERE (p1.id = $person_a AND p2.id = $person_b)
@@ -101,6 +111,8 @@ WHERE $include_sprint_coworkers
   AND elementId(dev1) < elementId(dev2)
   AND i1.created_at >= datetime() - duration({days: $lookback_days})
   AND i2.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((dev1.id = $person_a AND dev2.id = $person_b)
+    OR (dev1.id = $person_b AND dev2.id = $person_a))
 WITH dev1 AS p1, dev2 AS p2, s
 WHERE (p1.id = $person_a AND p2.id = $person_b)
    OR (p1.id = $person_b AND p2.id = $person_a)
@@ -120,6 +132,8 @@ MATCH (reviewer:Person)<-[:REQUESTED_REVIEWER]-(pr:PullRequest)-[:CREATED_BY]->(
 WHERE $include_explicit_review_requests
   AND elementId(reviewer) <> elementId(author)
   AND pr.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((reviewer.id = $person_a AND author.id = $person_b)
+    OR (reviewer.id = $person_b AND author.id = $person_a))
 WITH CASE WHEN elementId(reviewer) < elementId(author) THEN reviewer ELSE author END AS p1,
      CASE WHEN elementId(reviewer) < elementId(author) THEN author ELSE reviewer END AS p2, pr,
      reviewer, author
@@ -144,6 +158,8 @@ WHERE $include_epic_overlap
   AND elementId(dev1) < elementId(dev2)
   AND i1.created_at >= datetime() - duration({days: $lookback_days})
   AND i2.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((dev1.id = $person_a AND dev2.id = $person_b)
+    OR (dev1.id = $person_b AND dev2.id = $person_a))
 WITH dev1 AS p1, dev2 AS p2, e
 WHERE (p1.id = $person_a AND p2.id = $person_b)
    OR (p1.id = $person_b AND p2.id = $person_a)
@@ -164,6 +180,8 @@ WHERE $include_confluence_co_authorship
   AND (doc:Page OR doc:Blogpost)
   AND elementId(p1) < elementId(p2)
   AND doc.last_updated_at >= datetime() - duration({days: $lookback_days})
+  AND ((p1.id = $person_a AND p2.id = $person_b)
+    OR (p1.id = $person_b AND p2.id = $person_a))
 WITH p1, p2, doc
 WHERE (p1.id = $person_a AND p2.id = $person_b)
    OR (p1.id = $person_b AND p2.id = $person_a)
@@ -184,6 +202,8 @@ WHERE $include_confluence_comment_engagement
   AND (doc:Page OR doc:Blogpost)
   AND elementId(commenter) <> elementId(author)
   AND doc.last_updated_at >= datetime() - duration({days: $lookback_days})
+  AND ((commenter.id = $person_a AND author.id = $person_b)
+    OR (commenter.id = $person_b AND author.id = $person_a))
 WITH
   CASE WHEN elementId(commenter) < elementId(author) THEN commenter ELSE author END AS p1,
   CASE WHEN elementId(commenter) < elementId(author) THEN author ELSE commenter END AS p2,
@@ -209,6 +229,8 @@ WHERE $include_confluence_co_commenters
   AND (doc:Page OR doc:Blogpost)
   AND elementId(p1) < elementId(p2)
   AND doc.last_updated_at >= datetime() - duration({days: $lookback_days})
+  AND ((p1.id = $person_a AND p2.id = $person_b)
+    OR (p1.id = $person_b AND p2.id = $person_a))
 WITH p1, p2, doc
 WHERE (p1.id = $person_a AND p2.id = $person_b)
    OR (p1.id = $person_b AND p2.id = $person_a)
@@ -229,6 +251,8 @@ WHERE $include_confluence_mentions
   AND (doc:Page OR doc:Blogpost)
   AND elementId(author) <> elementId(mentioned)
   AND doc.last_updated_at >= datetime() - duration({days: $lookback_days})
+  AND ((author.id = $person_a AND mentioned.id = $person_b)
+    OR (author.id = $person_b AND mentioned.id = $person_a))
 WITH
   CASE WHEN elementId(author) < elementId(mentioned) THEN author ELSE mentioned END AS p1,
   CASE WHEN elementId(author) < elementId(mentioned) THEN mentioned ELSE author END AS p2,
@@ -253,6 +277,8 @@ MATCH (commenter:Person)-[:COMMENTED_ON]->(pr:PullRequest)-[:CREATED_BY]->(autho
 WHERE $include_github_pr_comment_engagement
   AND elementId(commenter) <> elementId(author)
   AND pr.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((commenter.id = $person_a AND author.id = $person_b)
+    OR (commenter.id = $person_b AND author.id = $person_a))
 WITH
   CASE WHEN elementId(commenter) < elementId(author) THEN commenter ELSE author END AS p1,
   CASE WHEN elementId(commenter) < elementId(author) THEN author ELSE commenter END AS p2,
@@ -277,6 +303,8 @@ MATCH (p1:Person)-[:COMMENTED_ON]->(pr:PullRequest)<-[:COMMENTED_ON]-(p2:Person)
 WHERE $include_github_pr_co_commenters
   AND elementId(p1) < elementId(p2)
   AND pr.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((p1.id = $person_a AND p2.id = $person_b)
+    OR (p1.id = $person_b AND p2.id = $person_a))
 WITH p1, p2, pr
 WHERE (p1.id = $person_a AND p2.id = $person_b)
    OR (p1.id = $person_b AND p2.id = $person_a)
@@ -297,6 +325,8 @@ WHERE $include_github_issue_comment_engagement
   AND issue.id STARTS WITH 'github::Issue::'
   AND elementId(commenter) <> elementId(author)
   AND issue.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((commenter.id = $person_a AND author.id = $person_b)
+    OR (commenter.id = $person_b AND author.id = $person_a))
 WITH
   CASE WHEN elementId(commenter) < elementId(author) THEN commenter ELSE author END AS p1,
   CASE WHEN elementId(commenter) < elementId(author) THEN author ELSE commenter END AS p2,
@@ -322,6 +352,8 @@ WHERE $include_github_issue_co_commenters
   AND issue.id STARTS WITH 'github::Issue::'
   AND elementId(p1) < elementId(p2)
   AND issue.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((p1.id = $person_a AND p2.id = $person_b)
+    OR (p1.id = $person_b AND p2.id = $person_a))
 WITH p1, p2, issue
 WHERE (p1.id = $person_a AND p2.id = $person_b)
    OR (p1.id = $person_b AND p2.id = $person_a)
@@ -342,6 +374,8 @@ WHERE $include_jira_issue_comment_engagement
   AND issue.id STARTS WITH 'jira::Issue::'
   AND elementId(commenter) <> elementId(author)
   AND issue.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((commenter.id = $person_a AND author.id = $person_b)
+    OR (commenter.id = $person_b AND author.id = $person_a))
 WITH
   CASE WHEN elementId(commenter) < elementId(author) THEN commenter ELSE author END AS p1,
   CASE WHEN elementId(commenter) < elementId(author) THEN author ELSE commenter END AS p2,
@@ -367,6 +401,8 @@ WHERE $include_jira_issue_co_commenters
   AND issue.id STARTS WITH 'jira::Issue::'
   AND elementId(p1) < elementId(p2)
   AND issue.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((p1.id = $person_a AND p2.id = $person_b)
+    OR (p1.id = $person_b AND p2.id = $person_a))
 WITH p1, p2, issue
 WHERE (p1.id = $person_a AND p2.id = $person_b)
    OR (p1.id = $person_b AND p2.id = $person_a)
@@ -388,6 +424,8 @@ WHERE $include_jira_epic_initiative_comment_engagement
   AND entity.id STARTS WITH 'jira::'
   AND elementId(commenter) <> elementId(author)
   AND entity.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((commenter.id = $person_a AND author.id = $person_b)
+    OR (commenter.id = $person_b AND author.id = $person_a))
 WITH
   CASE WHEN elementId(commenter) < elementId(author) THEN commenter ELSE author END AS p1,
   CASE WHEN elementId(commenter) < elementId(author) THEN author ELSE commenter END AS p2,
@@ -414,6 +452,8 @@ WHERE $include_jira_epic_initiative_co_commenters
   AND entity.id STARTS WITH 'jira::'
   AND elementId(p1) < elementId(p2)
   AND entity.created_at >= datetime() - duration({days: $lookback_days})
+  AND ((p1.id = $person_a AND p2.id = $person_b)
+    OR (p1.id = $person_b AND p2.id = $person_a))
 WITH p1, p2, entity
 WHERE (p1.id = $person_a AND p2.id = $person_b)
    OR (p1.id = $person_b AND p2.id = $person_a)

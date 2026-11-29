@@ -1057,6 +1057,8 @@ def build_element_properties_content(
     data: dict[str, Any],
     *,
     expand_node_enabled: bool = True,
+    explain_edge_enabled: bool = False,
+    edge_action_prefix: str | None = None,
 ) -> html.Div:
     """Build the properties panel content for a selected node or edge.
 
@@ -1073,10 +1075,25 @@ def build_element_properties_content(
         data: Cytoscape element ``data`` dict (from ``selectedNodeData[0]``
             or ``tapEdgeData``).
         expand_node_enabled: Whether the Expand Node button should be active.
+        explain_edge_enabled: Whether to append an Explain link to the edge
+            branch.  The link is appended below the properties table, never
+            inside it, because ``render_properties_table`` stringifies its
+            value channel.  Ignored for nodes.
+        edge_action_prefix: The page prefix for the Explain link's id.  Required
+            when ``explain_edge_enabled`` is true; a caller cannot silently emit
+            an id of ``"None-explain-link"``.
 
     Returns:
         An ``html.Div`` containing the formatted properties panel content.
+
+    Raises:
+        ValueError: If ``explain_edge_enabled`` is true and ``edge_action_prefix``
+            is None.
     """
+    if explain_edge_enabled and edge_action_prefix is None:
+        raise ValueError(
+            "edge_action_prefix is required when explain_edge_enabled is True"
+        )
     is_edge = data.get("elementType") == "edge"
 
     if not is_edge:
@@ -1145,7 +1162,20 @@ def build_element_properties_content(
     if properties:
         meta_items += sorted(properties.items())
 
-    return html.Div([header, render_properties_table(meta_items)])
+    edge_content: list[Any] = [header, render_properties_table(meta_items)]
+    if explain_edge_enabled:
+        edge_content.append(html.Div([
+            html.Hr(style={"margin": "16px 0"}),
+            html.A(
+                "Explain",
+                id=f"{edge_action_prefix}-explain-link",
+                n_clicks=0,
+                role="button",
+                style={**DETAILS_TABLE_LINK_STYLE, "fontSize": FONT_SIZE_XSMALL},
+            ),
+        ], className="mt-3"))
+
+    return html.Div(edge_content)
 
 
 def create_info_card(title: str, content: str, accent_color: str | None = None) -> html.Div:

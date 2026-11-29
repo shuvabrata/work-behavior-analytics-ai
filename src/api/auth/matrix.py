@@ -70,6 +70,7 @@ AUTHZ_MATRIX: dict[tuple[str, str], Grant] = {
     ("POST", "/api/v1/graph/expand"): "user",
     ("GET", "/api/v1/graph/collaboration-network"): "user",
     ("GET", "/api/v1/graph/collaboration-network/ego"): "user",
+    ("GET", "/api/v1/graph/collaboration-network/explain"): "user",
     ("GET", "/api/v1/graph/health"): "user",
     # graph-themes — reads user; authoring and /set-default admin (Plan D owns the rest)
     ("GET", "/api/v1/graph-themes/"): "user",

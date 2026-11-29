@@ -2,9 +2,73 @@
 
 ## Status
 
-IN PROGRESS — **Step 1 COMPLETE** (2026-11-29); Steps 2–4 not started. Two
-phases: the explain API (phase 1), then the UI that consumes it (phase 2). Phase
-2 depends on phase 1 landing.
+IN PROGRESS — **Steps 1 and 2 COMPLETE** (2026-11-29); Steps 3–4 not started.
+Two phases: the explain API (phase 1), then the UI that consumes it (phase 2).
+Phase 2 depends on phase 1 landing.
+
+### Gate 2 record (2026-11-29)
+
+Step 2 landed in the working tree, uncommitted, on `feature/explain-edge`.
+
+- **2a** `ExplainRole`, `ExplainArtifact`, `ExplainLayer`, `ExplainGates`,
+  `ExplainPerson`, `CollaborationExplainResponse` added to
+  `src/api/api/graph/v1/model.py`.
+- **2b** New `src/api/analytics/collaboration/explain.py`: `OUTPUT_ONLY_GATES`
+  and `build_layer_breakdown(records, config)`. All 18 layers always present;
+  `raw = float(evidence_count)`; `sub = raw × weight` (raw) else
+  `log(raw + 1) × weight`; a disabled layer reports `enabled: false` and
+  `sub_score: 0.0` while still carrying any `evidence_count` the query returned.
+  A loader entry (`load_collaboration_explain_query`) was added to
+  `queries_loader.py`.
+- **2c** `get_collaboration_explain(person_a, person_b, config, artifact_limit)`
+  in `service.py`: params are `to_cypher_parameters()` **minus**
+  `OUTPUT_ONLY_GATES` — keys removed, not set to `None`; raises
+  `CollaborationDataUnavailable` on an empty result; bot flags via
+  `name.endswith("[bot]")`.
+- **2d** Route `GET /collaboration-network/explain` in `router.py`, mirroring the
+  ego route's 400/404/500 mapping, `person_a`/`person_b` required,
+  `artifact_limit: int = 25 (ge=0, le=200)`, 18 `w_*` literal defaults.
+- **2e** Authz entry added to `matrix.py`; the route registers with
+  `require_user` (verified via `api_operations(app)`).
+- **2f** New `tests/test_collaboration_explain.py` (17 tests);
+  `tests/test_collaboration_endpoints.py` extended — `EXPLAIN_PATH` added to
+  `_ROUTES`, `EXPECTED_DEFAULTS`, `_request_url`, and **to all four hardcoded
+  `@pytest.mark.parametrize` lists**, which is what makes the existing
+  declaration guard actually cover the new route rather than appear to;
+  `tests/z_collab_validation/test_collaboration_layers.py` extended with
+  `test_explain_query_isolates_each_layer`.
+- **Reconciliation verified independently by the reviewer**, through the real
+  `get_collaboration_explain` service against live Neo4j, not taken from the
+  executor's report. Three top-scoring pairs —
+  `herosjourney/leon1418` (183.84948171933837),
+  `stobrien89/smilkuri` (180.49306144334054),
+  `osama-rizk/soberm` (160.98780767762025) — each had
+  `total_weight == sum(sub_score over enabled layers)` exactly and
+  `total_weight ==` the scoring query's `total_collaboration_score` to <1e-6.
+  Every response carried 18 layers and all 12 per-layer fields of decision 8.
+  `truncated` observed working (`evidence_count=52`, 50 artifacts returned,
+  `truncated=true`); `roles` present on directional layers and `None` on the
+  symmetric one; a divergent pair appeared naturally among the top three
+  (`evidence_count=38`, `artifacts_total=36`) with reconciliation still exact.
+- **Decision 9 pinned on both halves** by real tests: the binding half asserts
+  `set(OUTPUT_ONLY_GATES).isdisjoint(parameters)` on what the patched
+  `execute_cypher_query` actually receives (non-vacuous — `to_cypher_parameters()`
+  does emit all three keys), and the reported half asserts the response's `gates`
+  echo the caller's values.
+- **Gates** targeted suites `tests/test_collaboration_explain.py`,
+  `tests/test_collaboration_endpoints.py`, `tests/test_authz_matrix.py`,
+  `tests/test_collaboration_config.py` → 69 passed; `mypy src/` → 345 files
+  clean; `pylint src --score=y` → 10.00/10; `bandit -c .bandit.yml -r src/ -lll`
+  → High: 0.
+- **Scope** `collaboration_score.cypher` byte-identical. One file beyond the
+  plan's list was edited: `tests/test_authz_matrix.py`, whose
+  `test_enumeration_is_non_empty` pins the literal live-operation count (65 → 66).
+  The plan described that suite as auto-enumerating; the enumeration *is*
+  automatic, but the count assertion is not. Documented here as an accepted
+  deviation — the edit is a one-line count bump that growing the app requires.
+- **Remaining for the operator** the Gate 2 `curl` against the Compose stack with
+  a bearer token; the route is bearer-guarded by design, so the executor verified
+  the schema by calling the service directly instead.
 
 ### Gate 1 record (2026-11-29)
 

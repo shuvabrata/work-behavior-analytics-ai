@@ -508,11 +508,25 @@ def test_toggle_callback_is_registered():
     import ui.pages.collaboration_network.layout  # noqa: F401  (registers callbacks)
     from dash import _callback
 
-    key = _callback_map_key_containing("collab-explain-layer-collapse", "is_open")
-    entry = _callback.GLOBAL_CALLBACK_MAP[key]
+    entry = _toggle_callback_entry(_callback.GLOBAL_CALLBACK_MAP)
     input_id = entry["inputs"][0]["id"]
     assert "collab-explain-layer-toggle" in input_id
     assert entry["inputs"][0]["property"] == "n_clicks"
+    assert "collab-explain-layer-collapse" in entry["state"][0]["id"]
+    assert entry["state"][0]["property"] == "is_open"
+
+
+def _toggle_callback_entry(callback_map):
+    """The one GLOBAL_CALLBACK_MAP entry for the layer-toggle callback.
+
+    A Dash map key is built from the callback's *Output* (here the
+    ``{prefix}-explain-layer-collapse.is_open``), so the entry is located by that
+    shape, not by its Input ids — which do not appear in the key at all.
+    """
+    for key, value in callback_map.items():
+        if "layer-collapse" in str(key) and "is_open" in str(key) and "callback" in value:
+            return value
+    raise AssertionError("layer toggle callback was not registered")
 
 
 @pytest.fixture
@@ -521,14 +535,7 @@ def toggle_callback():
     import ui.pages.collaboration_network.layout  # noqa: F401
     from dash import _callback
 
-    for key, value in _callback.GLOBAL_CALLBACK_MAP.items():
-        if (
-            "collab-explain-layer-toggle" in str(key)
-            and "n_clicks" in str(key)
-            and "callback" in value
-        ):
-            return value["callback"].__wrapped__
-    raise AssertionError("layer toggle callback was not registered")
+    return _toggle_callback_entry(_callback.GLOBAL_CALLBACK_MAP)["callback"].__wrapped__
 
 
 def test_toggle_callback_flips_is_open(toggle_callback):

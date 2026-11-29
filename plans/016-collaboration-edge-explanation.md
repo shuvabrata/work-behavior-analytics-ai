@@ -1108,6 +1108,52 @@ a visible spinner, (b) layers expand and collapse, (c) `total_weight` equals the
 edge's displayed `weight`, (d) no link on a node, and (e) clicking a different edge
 does not re-open the modal.
 
+#### Gate 3b record — REVISE (2026-11-29)
+
+All five sub-steps landed uncommitted on `feature/explain-edge`. The three
+substantive fixes are correct and were verified independently by the reviewer:
+
+- **Latency (3b-ii).** The 18 MATCH-level predicates are present
+  (`grep -c "AND (("` → 18), each using its own block's person variables.
+  Measured by the reviewer on this host, median of 5 after warmup:
+  heavy real pair **29.6 ms**, nonexistent pair **21.2 ms** — down from 7–10 s,
+  and the nonexistent pair is now faster than the heavy one, which is the
+  signature that the work is bounded before the filter. ~260× faster.
+- **Reconciliation still exact.** Via the real service: heavy
+  183.84948171933837 == scoring 183.8494817193384; divergent layer-2 pair
+  `torifat/ngot` total 14.0 == scoring 14.0 with the divergent row
+  (`pr_reviews` evidence_count=4, artifacts_total=3); 18 layers each.
+- **`assert` → warning (3b-v).** Gone; `logger.warning` with the layer key and
+  both counts carries the row through, and `grep` finds **0** asserts in all of
+  `src/`.
+
+**Third defect found at review — the two toggle tests error out.** The executor
+reported "34 passed" for `pytest tests/test_collaboration_explain_ui.py`; the
+reviewer reproduces **34 passed, 2 errors** on that exact command, and the errors
+are stable, not ordering-dependent:
+
+```
+ERROR tests/test_collaboration_explain_ui.py::test_toggle_callback_flips_is_open
+ERROR tests/test_collaboration_explain_ui.py::test_toggle_callback_raises_on_falsy_clicks
+```
+
+Cause: the shared `toggle_callback` fixture searches
+`GLOBAL_CALLBACK_MAP` keys for `"collab-explain-layer-toggle"` **and**
+`"n_clicks"`. A Dash map key is built from the callback's **Output**, not its
+inputs, so the real key is
+`'{"layer":["MATCH"],"type":"collab-explain-layer-collapse"}.is_open'` — it
+contains neither string, and the search can never match. The fixture then raises
+`AssertionError("layer toggle callback was not registered")` at setup.
+
+The **production code is correct**: the callback is registered, and driving it
+directly gives `(1, False) → True`, `(2, True) → False`, `falsy → PreventUpdate`.
+Only the test's lookup is wrong. The fix is to locate the callback by iterating
+the map and matching `"layer-collapse"` in the key plus `"callback" in value`
+(and reading its Inputs from the entry), not by searching the key for the Input's
+id. Reported as a test defect, not a product defect — but it must be fixed,
+because these two tests are the ones that prove the new disclosure works, and they
+currently error rather than pass.
+
 ---
 
 ### Step 4: Docs and the full gate

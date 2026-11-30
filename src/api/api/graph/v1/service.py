@@ -11,7 +11,11 @@ from api.analytics.collaboration.algorithm import (
     to_cytoscape_elements,
 )
 from api.analytics.collaboration.ego import build_ego_elements
-from api.analytics.collaboration.queries_loader import load_collaboration_score_query
+from api.analytics.collaboration.explain import OUTPUT_ONLY_GATES, build_layer_breakdown
+from api.analytics.collaboration.queries_loader import (
+    load_collaboration_explain_query,
+    load_collaboration_score_query,
+)
 from api.query_catalog import CatalogLoadError, CatalogQuery, get_catalog_query
 from api.runtime_settings import runtime_settings
 from common.logger import logger
@@ -19,8 +23,11 @@ from domain.collaboration.config import CollaborationNetworkConfig
 from domain.collaboration.errors import CollaborationDataUnavailable
 from domain.person_network_url import DEFAULT_MAX_COLLABORATORS
 from .model import (
+    CollaborationExplainResponse,
     CollaborationNetworkResponse,
     EgoNetworkResponse,
+    ExplainGates,
+    ExplainPerson,
     GraphExecuteRequest,
     GraphNode, GraphRelationship, GraphResponse,
     NodeExpansionResponse, PaginationMeta
@@ -498,5 +505,90 @@ def get_ego_network(
         elements=elements,
         total_collaborators=total_collaborators,
         shown_collaborators=shown_collaborators,
+        config=config.to_summary(),
+    )
+
+
+def get_collaboration_explain(
+    person_a: str,
+    person_b: str,
+    config: CollaborationNetworkConfig | None = None,
+    artifact_limit: int = 25,
+) -> CollaborationExplainResponse:
+    """Return the full derivation of one collaboration pair's weight.
+
+    Runs ``collaboration_explain.cypher`` for the pair and assembles one
+    :class:`ExplainLayer` per layer in ``LAYER_ORDER`` (always 18). The response
+    reconciles with the scoring query: ``total_weight`` equals the pair's
+    ``total_collaboration_score`` under the same definitional config.
+
+    The Cypher parameters are ``config.to_cypher_parameters()`` minus
+    ``OUTPUT_ONLY_GATES``: ``min_pair_score``, ``exclude_bots`` and ``focus_id``
+    are accepted-and-reported, never bound (decision 9). They are removed from
+    the dict rather than set to ``None`` so the endpoint's contract stays legible.
+
+    Args:
+        person_a: wba_id of one Person in the pair.
+        person_b: wba_id of the other Person in the pair.
+        config: Applied configuration; supplies the definitional parameters.
+        artifact_limit: Per-layer cap on the returned artifact list.
+
+    Returns:
+        CollaborationExplainResponse with the per-layer breakdown and gates.
+
+    Raises:
+        CollaborationDataUnavailable: If the pair has no evidence at all.
+        RuntimeError: If the Neo4j query execution fails.
+    """
+    config = config or CollaborationNetworkConfig()
+
+    params: Dict[str, Any] = {
+        key: value
+        for key, value in config.to_cypher_parameters().items()
+        if key not in OUTPUT_ONLY_GATES
+    }
+    params.update(person_a=person_a, person_b=person_b, artifact_limit=artifact_limit)
+
+    query = load_collaboration_explain_query()
+
+    logger.info(f"Running collaboration explain query for {person_a} / {person_b}...")
+    records = execute_cypher_query(
+        query,
+        timeout=runtime_settings.get_int("NEO4J_QUERY_TIMEOUT"),
+        parameters=params,
+    )
+    logger.info(f"Explain query returned {len(records)} layer rows.")
+
+    if not records:
+        raise CollaborationDataUnavailable(
+            f"No collaboration evidence for '{person_a}' and '{person_b}' in this window. "
+            "Try widening the lookback window or enabling more layers."
+        )
+
+    first = records[0]
+    person_a_node = first["p1"]
+    person_b_node = first["p2"]
+    person_a_name = person_a_node.get("name", "")
+    person_b_name = person_b_node.get("name", "")
+
+    layers = build_layer_breakdown(records, config)
+    total_weight = sum(layer.sub_score for layer in layers if layer.enabled)
+
+    gates = ExplainGates(
+        lookback_days=config.lookback_days,
+        min_pair_score=config.min_pair_score,
+        exclude_bots=config.exclude_bots,
+        excluded_file_suffixes=config.excluded_file_suffixes,
+        pair_meets_min_score=total_weight >= config.min_pair_score,
+        person_a_is_bot=person_a_name.endswith("[bot]"),
+        person_b_is_bot=person_b_name.endswith("[bot]"),
+    )
+
+    return CollaborationExplainResponse(
+        person_a=ExplainPerson(wba_id=person_a_node.get("id"), name=person_a_name),
+        person_b=ExplainPerson(wba_id=person_b_node.get("id"), name=person_b_name),
+        total_weight=total_weight,
+        layers=layers,
+        gates=gates,
         config=config.to_summary(),
     )

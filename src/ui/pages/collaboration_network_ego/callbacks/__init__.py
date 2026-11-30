@@ -6,6 +6,7 @@ callbacks.
 
 from ui.pages.collaboration_network_ego.callbacks import (  # noqa: F401  # pylint: disable=redefined-builtin
     display,
+    explain,
     filter,
     navigation,
     spotlight,

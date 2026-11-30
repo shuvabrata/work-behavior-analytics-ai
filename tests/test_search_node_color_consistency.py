@@ -16,6 +16,7 @@ The test is marked ``unit`` and has no external dependencies.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -138,6 +139,71 @@ def test_effective_theme_none_returns_base_copy():
     assert colors == search_module._ENTITY_TYPE_BADGE_COLORS
     # It must be a copy, not the same object (so callers can mutate safely).
     assert colors is not search_module._ENTITY_TYPE_BADGE_COLORS
+
+
+# ---------------------------------------------------------------------------
+# Explain modal — graph <-> search <-> modal colour consistency
+# ---------------------------------------------------------------------------
+
+def _explain_query_kinds() -> set[str]:
+    """The artifact ``kind`` literals the explain Cypher can emit."""
+    query_path = (
+        Path(__file__).resolve().parent.parent
+        / "src"
+        / "api"
+        / "analytics"
+        / "collaboration"
+        / "queries"
+        / "collaboration_explain.cypher"
+    )
+    kinds: set[str] = set()
+    for line in query_path.read_text(encoding="utf-8").splitlines():
+        if "kind:" in line:
+            kinds.update(re.findall(r"'([^']+)'", line))
+    return kinds
+
+
+@pytest.mark.unit
+def test_explain_modal_covers_every_query_kind():
+    """Every artifact kind the explain query emits must have a modal colour."""
+    from ui.components.collaboration_explain import _ARTIFACT_KIND_COLORS
+
+    kinds = _explain_query_kinds()
+    assert kinds, "no kinds parsed from the explain query — the parser drifted"
+
+    missing = sorted(k for k in kinds if k not in _ARTIFACT_KIND_COLORS)
+    assert not missing, (
+        f"These explain artifact kinds have no modal colour: {missing}. "
+        "Add them to _ARTIFACT_KIND_COLORS in "
+        "src/ui/components/collaboration_explain.py."
+    )
+
+
+@pytest.mark.unit
+def test_explain_modal_colors_match_tokens():
+    """Each modal kind colour must equal the corresponding TOKENS value."""
+    from ui.styles import TOKENS
+    from ui.components.collaboration_explain import _ARTIFACT_KIND_COLORS
+
+    token_for = {
+        "Issue": "graph.node.issue",
+        "PullRequest": "graph.node.pull_request",
+        "File": "graph.node.file",
+        "Sprint": "graph.node.sprint",
+        "Epic": "graph.node.epic",
+        "Initiative": "graph.node.initiative",
+        "Page": "graph.node.page",
+        "Blogpost": "graph.node.blogpost",
+    }
+    mismatches = {
+        kind: {"modal": _ARTIFACT_KIND_COLORS[kind], "token": TOKENS[token_key]}
+        for kind, token_key in token_for.items()
+        if _ARTIFACT_KIND_COLORS.get(kind) != TOKENS[token_key]
+    }
+    assert not mismatches, (
+        "Explain modal colours deviate from TOKENS for these kinds:\n"
+        + "\n".join(f"  {k}: {v}" for k, v in mismatches.items())
+    )
 
 
 @pytest.mark.unit

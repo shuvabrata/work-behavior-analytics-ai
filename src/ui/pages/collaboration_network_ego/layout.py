@@ -16,6 +16,7 @@ from dash import dcc, html
 from domain.collaboration.config import CollaborationNetworkConfig
 from domain.collaboration.ego_metadata import COLLABORATOR_CAP_OPTIONS
 from domain.person_network_url import DEFAULT_MAX_COLLABORATORS
+from ui.components.collaboration_explain import build_explain_modal
 from ui.components.common import (
     create_alert,
     create_controls_bar,
@@ -279,6 +280,8 @@ def get_layout() -> html.Div:
 
             # Hidden Output target for the clientside render callback.
             html.Div(id="ego-render-trigger", style={"display": "none"}),
+
+            build_explain_modal("ego"),
         ],
         id="ego-page",
         style={"padding": "0 8px"},

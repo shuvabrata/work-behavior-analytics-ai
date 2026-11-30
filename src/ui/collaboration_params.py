@@ -82,6 +82,31 @@ def ego_query_params(
     return params
 
 
+def explain_query_params(
+    config: CollaborationNetworkConfig,
+    person_a: str,
+    person_b: str,
+    artifact_limit: int,
+) -> dict[str, str]:
+    """The explain endpoint's params: the shared subset, plus the pair and the cap.
+
+    The same shared subset ``ego_query_params`` builds — ``config_to_query_params``
+    minus the four org-only keys — but with the pair and the per-layer artifact
+    cap instead of ``person``/``max_collaborators``.  ``min_pair_score`` and
+    ``exclude_bots`` are deliberately kept: the route declares them and echoes
+    them in its ``gates`` block, even though it never binds them to Cypher.
+    """
+    params = {
+        key: value
+        for key, value in config_to_query_params(config).items()
+        if key not in _ORG_ONLY
+    }
+    params["person_a"] = person_a
+    params["person_b"] = person_b
+    params["artifact_limit"] = str(artifact_limit)
+    return params
+
+
 def translate_api_error(exc: ApiError) -> None:
     """Re-raise an ``ApiError`` as the domain error the callbacks catch.
 
@@ -107,5 +132,6 @@ def translate_api_error(exc: ApiError) -> None:
 __all__ = [
     "config_to_query_params",
     "ego_query_params",
+    "explain_query_params",
     "translate_api_error",
 ]

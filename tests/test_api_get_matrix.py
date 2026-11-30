@@ -141,6 +141,11 @@ ROUTES: tuple[tuple[str, str, dict[str, str]], ...] = (
     ("/api/v1/graph-themes/{theme_id}", USER_GRANT, {}),
     ("/api/v1/graph/collaboration-network", USER_GRANT, {}),
     ("/api/v1/graph/collaboration-network/ego", USER_GRANT, {"person": "github::Person::probe"}),
+    (
+        "/api/v1/graph/collaboration-network/explain",
+        USER_GRANT,
+        {"person_a": "github::Person::probe", "person_b": "github::Person::probe"},
+    ),
     ("/api/v1/graph/health", USER_GRANT, {}),
     ("/api/v1/queries/catalog", USER_GRANT, {}),
     ("/api/v1/queries/catalog-metadata", USER_GRANT, {}),

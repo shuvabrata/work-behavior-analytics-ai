@@ -50,5 +50,8 @@ def display_ego_properties(
     if selected_nodes and len(selected_nodes) > 0:
         return build_element_properties_content(selected_nodes[0], expand_node_enabled=False)
     if selected_edges and len(selected_edges) > 0:
-        return build_element_properties_content(selected_edges[0], expand_node_enabled=False)
+        return build_element_properties_content(
+            selected_edges[0], expand_node_enabled=False,
+            explain_edge_enabled=True, edge_action_prefix="ego",
+        )
     return _PLACEHOLDER

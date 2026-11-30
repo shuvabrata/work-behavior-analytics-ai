@@ -83,6 +83,20 @@ def _ego_config_from_params(
         return None, [describe_config_error(exc)]
 
 
+def _ego_config_from_search(search: str | None) -> CollaborationNetworkConfig:
+    """Parse the ego page's ``url.search`` into a config, raising on a bad one.
+
+    The adapter ``register_explain_modal_callbacks`` expects: it takes the raw
+    ``url.search`` and raises ``ValueError`` on a bad config, rather than
+    returning the ``(config, problems)`` pair ``_ego_config_from_params`` does.
+    """
+    params = parse_qs((search or "").lstrip("?"), keep_blank_values=True)
+    config, problems = _ego_config_from_params(params)
+    if config is None:
+        raise ValueError(problems[0])
+    return config
+
+
 # ---------------------------------------------------------------------------
 # Server-side callback — load the ego star into the store
 # ---------------------------------------------------------------------------

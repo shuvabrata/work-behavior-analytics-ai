@@ -13,6 +13,7 @@ from dash import html
 from ui.components.common import (
     build_element_properties_content,
     create_controls_bar,
+    render_properties_table,
     toggle_details_panel,
 )
 
@@ -499,6 +500,181 @@ class TestBuildElementPropertiesContent:
         assert "from" not in text
         assert "jira::Issue::PROJ-123" in text
         assert "neo4j-internal-id" not in text
+
+    # --- Explain link scoping (plan 016) ---
+
+    _EDGE = {
+        "id": "collab:a:b",
+        "source": "a",
+        "target": "b",
+        "relType": "COLLABORATES",
+        "weight": 47.0,
+        "normalized_weight": 88.3,
+        "elementType": "edge",
+    }
+    _NODE = {
+        "id": "a",
+        "wba_id": "github::Person::a",
+        "label": "Alice",
+        "nodeType": "Person",
+        "weight": 47.0,
+        "elementType": "node",
+    }
+
+    def _has_component(self, component, component_type):
+        if isinstance(component, component_type):
+            return True
+        children = getattr(component, 'children', None)
+        if children is None:
+            return False
+        if not isinstance(children, (list, tuple)):
+            children = [children]
+        return any(self._has_component(child, component_type) for child in children)
+
+    def _collect_anchors(self, component):
+        anchors = []
+        if isinstance(component, html.A):
+            anchors.append(component)
+        children = getattr(component, 'children', None)
+        if children is None:
+            return anchors
+        if not isinstance(children, (list, tuple)):
+            children = [children]
+        for child in children:
+            anchors += self._collect_anchors(child)
+        return anchors
+
+    def _anchor_with_id(self, component, anchor_id):
+        return next(
+            (a for a in self._collect_anchors(component) if a.id == anchor_id), None
+        )
+
+    def test_edge_explain_link_present_when_enabled(self):
+        result = build_element_properties_content(
+            self._EDGE, explain_edge_enabled=True, edge_action_prefix="collab"
+        )
+        assert "collab-explain-link" in self._collect_ids(result)
+
+    def test_edge_explain_link_absent_by_default(self):
+        result = build_element_properties_content(self._EDGE)
+        assert "collab-explain-link" not in self._collect_ids(result)
+        assert not any("explain-link" in str(i) for i in self._collect_ids(result))
+        assert self._collect_anchors(result) == []
+
+    def test_edge_explain_link_absent_when_disabled(self):
+        result = build_element_properties_content(
+            self._EDGE, explain_edge_enabled=False, edge_action_prefix="collab"
+        )
+        assert "collab-explain-link" not in self._collect_ids(result)
+        assert self._collect_anchors(result) == []
+
+    def test_node_explain_link_absent_even_when_enabled(self):
+        """The link is edge-branch only; a node carrying the same ``weight`` key
+        must never grow it, which is what proves the registry does not leak."""
+        result = build_element_properties_content(
+            self._NODE, explain_edge_enabled=True, edge_action_prefix="collab"
+        )
+        assert "collab-explain-link" not in self._collect_ids(result)
+        assert self._collect_anchors(result) == []
+
+    def test_explain_prefix_is_used_verbatim(self):
+        result = build_element_properties_content(
+            self._EDGE, explain_edge_enabled=True, edge_action_prefix="ego"
+        )
+        assert "ego-explain-link" in self._collect_ids(result)
+
+    def test_explain_enabled_without_prefix_raises(self):
+        with pytest.raises(ValueError):
+            build_element_properties_content(self._EDGE, explain_edge_enabled=True)
+
+    def test_edge_default_output_unchanged(self):
+        """The graph page and timeline call the panel without the new parameters
+        and must get exactly today's output: no appendage beyond the table."""
+        result = build_element_properties_content(self._EDGE)
+        assert len(result.children) == 2
+        text = self._flatten_text(result)
+        assert "Explain" not in text
+
+    def test_edge_branch_returns_two_children_when_enabled(self):
+        """With ``explain_edge_enabled`` the edge branch returns header + table
+        (two children) and no ``html.Hr`` -- the below-table appendage is gone."""
+        result = build_element_properties_content(
+            self._EDGE, explain_edge_enabled=True, edge_action_prefix="collab"
+        )
+        assert len(result.children) == 2
+        assert not self._has_component(result, html.Hr)
+
+    def test_normalized_weight_is_not_linked(self):
+        """Only ``weight`` explains; linking ``normalized_weight`` would imply the
+        explanation reconciles with the 0-100 value."""
+        result = build_element_properties_content(
+            self._EDGE, explain_edge_enabled=True, edge_action_prefix="collab"
+        )
+        anchors = self._collect_anchors(result)
+        assert anchors == [self._anchor_with_id(result, "collab-explain-link")]
+        assert "normalized_weight" in self._flatten_text(result)
+
+    def test_explain_link_text_matches_plain_value(self):
+        """The link shows the same formatted value the plain cell would."""
+        result = build_element_properties_content(
+            self._EDGE, explain_edge_enabled=True, edge_action_prefix="collab"
+        )
+        anchor = self._anchor_with_id(result, "collab-explain-link")
+        assert anchor is not None
+        assert self._flatten_text(anchor) == "47.0"
+
+
+@pytest.mark.unit
+class TestRenderPropertiesTableValueRegistry:
+    """The value-cell decorator registry and its no-context default path."""
+
+    def _collect_ids(self, component):
+        ids = set()
+        component_id = getattr(component, 'id', None)
+        if component_id:
+            ids.add(component_id)
+        children = getattr(component, 'children', None)
+        if children is None:
+            return ids
+        if not isinstance(children, (list, tuple)):
+            children = [children]
+        for child in children:
+            ids |= self._collect_ids(child)
+        return ids
+
+    def test_default_path_is_byte_identical_for_a_decorated_key(self):
+        """``weight`` has a registered decorator; with no ``cell_context`` (and
+        with a context that carries no prefix) the output is unchanged.
+
+        Compared by ``repr`` because Dash's nested layout components (``Tbody``,
+        ``Clipboard``, ...) do not implement value-based ``__eq__`` -- ``==`` on
+        two structurally identical tables is ``False`` regardless.
+        """
+        items = [("weight", 47.0)]
+        plain = repr(render_properties_table(items))
+        assert repr(render_properties_table(items, cell_context={})) == plain
+        assert repr(
+            render_properties_table(
+                items, cell_context={"explain_link_prefix": None}
+            )
+        ) == plain
+        assert repr(render_properties_table(items, cell_context=None)) == plain
+
+    def test_the_decorated_key_really_does_change_with_a_prefix(self):
+        """Non-vacuity for the test above: the same key with a prefix does render
+        an anchor, so the default-path equality is meaningful."""
+        items = [("weight", 47.0)]
+        linked = render_properties_table(
+            items, cell_context={"explain_link_prefix": "collab"}
+        )
+        assert "collab-explain-link" in self._collect_ids(linked)
+
+    def test_undecorated_key_is_plain_with_a_context(self):
+        items = [("some_other_key", 5.0)]
+        rendered = render_properties_table(
+            items, cell_context={"explain_link_prefix": "collab"}
+        )
+        assert self._collect_ids(rendered) == set()
 
 
 # ---------------------------------------------------------------------------

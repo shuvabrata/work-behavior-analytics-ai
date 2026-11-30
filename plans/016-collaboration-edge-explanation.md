@@ -2,16 +2,18 @@
 
 ## Status
 
-IN PROGRESS — Steps 1, 2, 3, 3b and 3c COMPLETE and accepted. **Step 4 not
+IN PROGRESS — Steps 1, 2, 3, 3b, 3c and 3d COMPLETE and accepted. **Step 4 not
 started** — further improvements are queued ahead of it. Two phases: the explain
 API (phase 1), then the UI that consumes it (phase 2). Phase 2 depends on phase 1
 landing.
 
 The feature as it stands: `GET /api/v1/graph/collaboration-network/explain`
 returns the 18-layer derivation of one pair's weight, reconciling exactly with the
-scoring query at ~30 ms per pair; the modal opens instantly with a spinner, shows
-only contributing layers coloured by node type, discloses artifacts two levels
-deep, and gives each artifact a source link and a Graph deep-link.
+scoring query at ~30 ms per pair. On the collaboration pages, the edge panel's
+**`weight` value** is the Explain affordance (decision 20) and opens a modal that
+renders only the contributing layers — coloured by node type, sortable by
+contribution, with two-level artifact disclosure and a source link plus a Graph
+deep-link per artifact.
 
 ### Gate 3 record — REVISE (2026-11-29)
 
@@ -191,7 +193,8 @@ specific Issues, Pull Requests, Files, Sprints and documents that produced it.
 | 7 | Response schema | `person_a`, `person_b`, `total_weight`, `layers[]`, `gates`, `config`. All 18 layers always present, including zero-count ones. |
 | 8 | Per-layer fields | `key`, `label`, `enabled`, `weight`, `damping`, `unit`, `evidence_count`, `raw_score`, `sub_score`, `artifacts[]`, `artifacts_total`, `truncated`. |
 | 9 | Which gates the query applies | **Definitional only** — window, layer enablement, weights, file-suffix exclusion. `min_pair_score`, `exclude_bots` and `focus_id` are **accepted and reported, never bound**. |
-| 10 | UI placement | An **Explain link** in the edge details panel, rendered **below** the properties table (not inside it — see decision 13), opening a **modal**. |
+| 10 | UI placement | An **Explain affordance** in the edge details panel, opening a **modal**. As first landed it was a text link below the properties table; **superseded by decision 20** — the `weight` value itself is the affordance. |
+| 20 | Where the affordance lives (2026-11-30) | The edge panel's **`weight` value cell** is the clickable Explain affordance, via a per-key value-cell registry on `render_properties_table`. The below-table link is removed. Chosen over special-casing the edge branch because that function is shared by five call sites, so every future rich value would otherwise add another branch. It reuses the `{prefix}-explain-link` id, so the modal callback is unchanged. |
 | 11 | Modal fetch | Link click → server callback → `api_client.get_json` → render. No eager fetch on edge selection. |
 | 12 | Deep dive | **Two levels**: summary (one row per layer, sorted by `sub_score` desc) → expand a row for its artifacts. Level 2 is already in the payload. |
 | 13 | Shared-component scoping | `build_element_properties_content` gains **`explain_edge_enabled: bool = False`** plus **`edge_action_prefix: str \| None = None`** (the link id is per-page prefixed, unlike `expand_node_enabled`'s single hardcoded id). Never keyed on data presence. |
@@ -1499,6 +1502,198 @@ definition with the reason.
 
 ---
 
+### Step 3d: Make the weight value the Explain affordance, via a value-cell registry
+
+**Goal:** the edge panel's `weight` **value** becomes the clickable Explain
+affordance, the standalone Explain link below the table is removed, and richer
+value cells in future are added by registering a decorator rather than by editing
+call sites.
+
+This step depends on Step 3b/3c (the modal, its callback, its per-page prefix).
+
+#### Why a registry, not a special case
+
+`render_properties_table` is shared by **five** call sites: the graph page (node +
+edge), both collaboration pages (node + edge) and the timeline detail modal
+(`render_visible_properties`). The reasoning that chose this design:
+
+- A per-key **registry** mirrors the mechanism already in this file:
+  `_PANEL_METRIC_TOOLTIPS: dict[str, str]`, where keys without an entry render
+  unchanged so the plain path stays byte-identical. Adding richness later is one
+  registry entry, not a new parameter on every call site.
+- Special-casing the weight row inside `build_element_properties_content`'s edge
+  branch was rejected: it is the same shared function the other four call sites
+  use, so each future rich value would add another branch, and the renderer's
+  behaviour would depend on which caller it is.
+- A `link_keys: set[str]` parameter was rejected: it does not generalise (a second
+  rich value needs a second parallel parameter) and it forces
+  `render_visible_properties` to accept and forward a parameter its callers have
+  no use for.
+
+#### 3d-i. The registry + the cell-context dict
+
+In `src/ui/components/common.py`:
+
+```python
+#: How a property *value* cell renders when it is more than a plain string.
+#: Keyed by property name; keys with no entry keep today's exact behaviour.
+_PANEL_VALUE_DECORATORS: dict[str, Callable[[Any, Mapping[str, Any]], Any]] = {...}
+
+def render_properties_table(
+    items: list[Any],
+    *,
+    cell_context: Mapping[str, Any] | None = None,
+) -> html.Table:
+```
+
+- The lookup happens **after** the existing date / URL / mono / plain branches, so
+  all current formatting is untouched: date detection, URL detection, the
+  monospace rule and the copy-to-clipboard icon keep working exactly as now.
+- The decorator receives `(value, cell_context)` and returns the replacement
+  **cell children**. It wraps the cell; it does not replace the pipeline.
+- `cell_context is None` (or no matching registry entry) → byte-identical output
+  to today. This is what keeps the timeline and graph panels unaffected.
+
+#### 3d-ii. The `weight` decorator
+
+- Register `"weight"` → a decorator that returns an `html.A` linking to the
+  Explain affordance.
+- **It must carry the same id the existing callback already targets:**
+  `f"{prefix}-explain-link"`. The modal callback's `Input` is
+  `{prefix}-explain-link.n_clicks` (Step 3b) — reusing the id means **the callback
+  and its tests do not change at all**. Do not introduce a second id; do not
+  change the callback's wiring.
+- `html.A` needs `n_clicks=0` so Dash treats it as a click source, plus
+  `role="button"`, `style=DETAILS_TABLE_LINK_STYLE` (already carries
+  `color: COLOR_NAVY`, `textDecoration: none`, `cursor: pointer`), and a `title`.
+- The link text is the formatted value. Keep using the same formatter the cell
+  uses today so the displayed number does not change.
+- **The row keeps its copy-to-clipboard icon.** The clipboard icon is added by the
+  existing branches, and a linked value must not lose it — the operator may still
+  want to copy the number. If the two icons together look cluttered, reduce the
+  copy icon's prominence rather than removing it; that is a visual judgement for
+  the operator's browser pass.
+- **`normalized_weight` is deliberately NOT decorated.** The explanation
+  reconciles with the raw `weight`, so linking the 0-100 value would imply it
+  explains that number.
+
+#### 3d-iii. Thread the context (only where it is needed)
+
+- `build_element_properties_content` builds the context from what it already has
+  in the edge branch and passes it down:
+  `cell_context={"explain_link_prefix": edge_action_prefix} if explain_edge_enabled else None`.
+- The **node** branch, `render_visible_properties`, the graph page, and the
+  timeline pass nothing → `None` → unchanged output. **No call site other than the
+  edge branch is edited.**
+- The decorator emits a link only when `cell_context` actually carries a prefix.
+  A `weight` row rendered with no context (e.g. the graph page's edge panel, which
+  has no explain feature) stays plain text. This is the guard that keeps the
+  registry from leaking onto the other four panels.
+
+#### 3d-iv. Remove the below-table Explain link
+
+Delete the `html.A` block that Step 3a appended after the table, **including its
+`html.Hr` separator and the wrapping `Div`**. The weight value is now the only
+affordance; two ways to open the same modal is worse than one.
+
+- `explain_edge_enabled` and `edge_action_prefix` **stay** as parameters — they now
+  drive the context dict instead of the removed link, and the `ValueError` when
+  the prefix is missing stays.
+- When `explain_edge_enabled` is false, the edge branch must still return exactly
+  what it does today (two children, no appendage).
+
+#### 3d-v. Tests
+
+- **The id still exists and still drives the modal.** The existing
+  `tests/test_shared_graph_components.py` link-scoping tests
+  (`test_edge_explain_link_present_when_enabled`, `..._absent_by_default`,
+  `..._absent_when_disabled`, `test_node_explain_link_absent_even_when_enabled`,
+  `test_explain_prefix_is_used_verbatim`,
+  `test_explain_enabled_without_prefix_raises`) must be **updated, not deleted**:
+  the id is now found inside the table's value cell rather than below it. Keep all
+  six directions — the node case is what proves the registry does not leak.
+- **The callback is unchanged** — `tests/test_collaboration_explain_ui.py`'s
+  assertions on `collab-explain-link.n_clicks` must pass with no edit. If they
+  need editing, the id was changed and the wiring broke.
+- **The default path is byte-identical.** Add a test that
+  `render_properties_table(items)` with no `cell_context` produces the same output
+  as before the registry existed, for a row whose key has a registered decorator.
+  A vacuous version of this test would only check a key with no entry.
+- **No leak onto other surfaces.** Render an edge with `weight` and
+  `explain_edge_enabled=False` → the value cell is plain text, no anchor. Render
+  the same data as a graph-page edge → no anchor. Render a node with `weight` →
+  no anchor.
+- **The removal is real.** Assert the edge branch with `explain_edge_enabled=True`
+  returns **two** children (header + table) — not three — and that no `html.Hr`
+  follows the table.
+- **`normalized_weight` is not linked** — its cell stays plain.
+- **The value still formats as before** — the link text equals the string the
+  plain path would have produced for the same value.
+
+**Gate 3d:** all four static gates green; the full touched-suite set green
+including `tests/test_shared_graph_components.py`,
+`tests/test_collaboration_explain_ui.py`,
+`tests/test_collaboration_network_page.py`, `tests/test_ego_page_callbacks.py` and
+`tests/test_activity_timeline_detail_modal.py`; the timeline and graph panels are
+byte-identical; and the operator confirms in the browser that the weight value
+opens the modal on both collaboration pages, that no link remains below the table,
+and that a node selection shows no weight link.
+
+#### Gate 3d record — ACCEPTED (2026-11-30)
+
+Step 3d landed uncommitted on `feature/explain-edge`. Files changed:
+`src/ui/components/common.py`, `tests/test_shared_graph_components.py`.
+
+- **The callback was not touched — proven.** `git diff HEAD --
+  tests/test_collaboration_explain_ui.py` is **empty** and
+  `git diff HEAD -- src/ui/components/collaboration_explain.py` is **empty**. The
+  decorator reuses the `{prefix}-explain-link` id, so the modal opens through the
+  *same* callback with the *same* test — the cheapest available proof the new
+  affordance is the old one.
+- **Byte-identical on the four untouched surfaces — verified against a baseline
+  the reviewer captured *before* the change** (not against the executor's own
+  comparison): `render_properties_table` with no context on the decorated `weight`
+  key, `render_visible_properties` (timeline node), and a plain key all produce
+  identical output. The registry is opt-in and cannot alter a context-free call.
+- **No leak onto the other panels — verified by walking the rendered tree:**
+
+  | case | children | anchors | `weight` link | `<hr>` |
+  |---|---|---|---|---|
+  | collab edge, enabled | 2 | 1 | `collab-explain-link` | 0 |
+  | ego edge, enabled | 2 | 1 | `ego-explain-link` | 0 |
+  | graph edge, default | 2 | 0 | — | 0 |
+  | collab edge, disabled | 2 | 0 | — | 0 |
+  | node, enabled + `weight` | — | 0 | — | — |
+
+  The two-children result is the removal criterion: no appendage survives. The
+  node row is the one that proves the registry does not leak, and it is asserted
+  by `test_node_explain_link_absent_even_when_enabled`.
+- **The value text is unchanged and the copy icon survives.** Link text is
+  `"183.85"` (identical to the plain path's `str(value)`), with
+  `title="Explain how this weight was calculated"`, `n_clicks=0`, `role="button"`.
+  The row still carries its `dcc.Clipboard`. `normalized_weight` is **not**
+  decorated.
+- **Non-vacuity proven by the reviewer.** Disabling the decorator's prefix guard
+  makes `test_default_path_is_byte_identical_for_a_decorated_key` **fail**; restored
+  → 51 passed. The positive control
+  (`test_the_decorated_key_really_does_change_with_a_prefix`) is what stops the
+  byte-identical test passing for the wrong reason.
+- **Gates:** 249 passed across the six touched suites; mypy 349 files clean;
+  pylint 10.00/10; bandit High: 0; `collaboration_score.cypher` byte-identical.
+- **Two page-level negative tests** (`test_collaboration_network_page.py:401`,
+  `test_ego_page_callbacks.py:904`, asserting the layout declares no
+  `*-explain-link`) pass **unchanged** — the link is emitted inside the shared
+  panel's edge branch at selection time, not at layout build time, so their
+  premise still holds.
+
+**Deviation accepted.** The plan's prose named
+`style=DETAILS_TABLE_LINK_STYLE`; the executor used it verbatim without the
+`fontSize` override the removed below-table link carried. Correct: that override
+was sized for a standalone link outside the table, and the in-table cell inherits
+the table's value styling. No test depends on it.
+
+---
+
 ### Step 4: Docs and the full gate
 
 **4a. Design doc.** In `docs/design/collaboration-network-design.md`:
@@ -1753,10 +1948,18 @@ stack; see the slice rule in 1b.
   comes from the page constant rather than from the selected data. If the link is
   ever moved out of that panel — into the modal, say, or a persistent action bar —
   both of those assumptions change and the wiring must be re-derived.
-- **`render_properties_table` stringifies values.** Its value channel is for
-  display strings (dates, URLs, monospace ids, copy-to-clipboard), and its key
-  channel passes components through (that is where the `(i)` icons live). The
-  Explain link was deliberately kept out of the value channel; putting it back
-  inside a value would render as repr text and silently break. If a future
-  feature wants an interactive control *inside* a table row, the renderer needs a
-  real component-aware branch — not another composite value.
+- **`render_properties_table` stringifies its values.** The plain value channel is
+  for display strings (dates, URLs, monospace ids, copy-to-clipboard) and calls
+  `str()` on whatever it is given, so a component placed there renders as its
+  **repr text** — verified: an `html.A` in a value renders as the literal string
+  `"A(children='Explain', id='collab-explain-link', n_clicks=0)"` and its id never
+  enters the DOM. That is why the original Explain link went below the table.
+
+  **Step 3d changed the mechanism, not the constraint.** Richer value cells now go
+  through `_PANEL_VALUE_DECORATORS`, a per-key registry consulted *after* the
+  formatting branches: a registered key hands the cell to a decorator that returns
+  real components, so the value cell can carry an interactive control without
+  `str()` ever touching it. A key with no entry keeps the stringify path exactly as
+  before. **The rule for future work:** to make a value cell richer, register a
+  decorator — do not pass a component as a bare value, which still renders as repr
+  text and still fails silently under `suppress_callback_exceptions`.

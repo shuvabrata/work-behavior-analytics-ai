@@ -12,6 +12,7 @@ import dash_cytoscape as cyto
 from dash import dcc, html
 
 from domain.collaboration.config import CollaborationNetworkConfig
+from ui.components.collaboration_explain import build_explain_modal
 from ui.components.common import (
     create_alert,
     create_controls_bar,
@@ -240,6 +241,8 @@ def get_layout() -> html.Div:
 
             # Hidden Output target for the clientside render callback.
             html.Div(id="collab-render-trigger", style={"display": "none"}),
+
+            build_explain_modal("collab"),
         ],
         id="collab-page",
         style={"padding": "0 8px"},

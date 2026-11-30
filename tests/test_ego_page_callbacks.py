@@ -861,3 +861,69 @@ def test_prefetch_trigger_is_keyed_only_to_the_picker():
         "no clientside writer is keyed to the picker alone — the overlay could "
         "be raised without a fetch to clear it, or missed on a person switch"
     )
+
+
+# ---------------------------------------------------------------------------
+# Explain modal wiring (plan 016)
+# ---------------------------------------------------------------------------
+
+def _explain_ids(component: Any) -> list[Any]:
+    """Walk a Dash component tree and collect every component id.
+
+    Returns a list rather than a set because the ego page carries pattern-matching
+    ids (dicts), which are unhashable.
+    """
+    ids: list[Any] = []
+    stack = [component]
+    while stack:
+        node = stack.pop()
+        node_id = getattr(node, "id", None)
+        if node_id is not None:
+            ids.append(node_id)
+        children = getattr(node, "children", None)
+        if children is None:
+            continue
+        if not isinstance(children, (list, tuple)):
+            children = [children]
+        stack.extend(children)
+    return ids
+
+
+def test_ego_layout_declares_the_prefixed_modal_ids():
+    from ui.pages.collaboration_network_ego.layout import get_layout
+
+    ids = _explain_ids(get_layout())
+    assert "ego-explain-modal" in ids
+    assert "ego-explain-body" in ids
+    assert "ego-explain-store" in ids
+
+
+def test_ego_layout_does_not_declare_the_link():
+    from ui.pages.collaboration_network_ego.layout import get_layout
+
+    assert "ego-explain-link" not in _explain_ids(get_layout())
+
+
+def test_ego_explain_callback_is_registered():
+    from dash import _callback
+
+    import ui.pages.collaboration_network_ego  # noqa: F401  (registers callbacks)
+
+    assert any(
+        "ego-explain-modal.is_open" in str(key)
+        for key in _callback.GLOBAL_CALLBACK_MAP
+    )
+
+
+def test_ego_config_from_search_parses_a_valid_url():
+    from ui.pages.collaboration_network_ego.callbacks.filter import _ego_config_from_search
+
+    config = _ego_config_from_search("?lookback_days=45")
+    assert config.lookback_days == 45
+
+
+def test_ego_config_from_search_raises_on_bad_value():
+    from ui.pages.collaboration_network_ego.callbacks.filter import _ego_config_from_search
+
+    with pytest.raises(ValueError):
+        _ego_config_from_search("?lookback_days=notanumber")

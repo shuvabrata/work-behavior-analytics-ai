@@ -84,6 +84,48 @@ DEFAULT_LAYER_WEIGHTS: Dict[str, float] = {
     "jira_epic_initiative_co_commenters": 1.0,
 }
 
+LAYER_DAMPING: Dict[str, str] = {
+    "reporter_assignee": "raw",
+    "pr_reviews": "raw",
+    "shared_file_commits": "log",
+    "sprint_coworkers": "log",
+    "explicit_review_requests": "raw",
+    "epic_overlap": "log",
+    "confluence_co_authorship": "log",
+    "confluence_comment_engagement": "log",
+    "confluence_co_commenters": "log",
+    "confluence_mentions": "log",
+    "github_pr_comment_engagement": "log",
+    "github_pr_co_commenters": "log",
+    "github_issue_comment_engagement": "log",
+    "github_issue_co_commenters": "log",
+    "jira_issue_comment_engagement": "log",
+    "jira_issue_co_commenters": "log",
+    "jira_epic_initiative_comment_engagement": "log",
+    "jira_epic_initiative_co_commenters": "log",
+}
+
+LAYER_UNITS: Dict[str, str] = {
+    "reporter_assignee": "issues",
+    "pr_reviews": "pull requests",
+    "shared_file_commits": "files",
+    "sprint_coworkers": "sprints",
+    "explicit_review_requests": "pull requests",
+    "epic_overlap": "epics",
+    "confluence_co_authorship": "documents",
+    "confluence_comment_engagement": "documents",
+    "confluence_co_commenters": "documents",
+    "confluence_mentions": "documents",
+    "github_pr_comment_engagement": "pull requests",
+    "github_pr_co_commenters": "pull requests",
+    "github_issue_comment_engagement": "issues",
+    "github_issue_co_commenters": "issues",
+    "jira_issue_comment_engagement": "issues",
+    "jira_issue_co_commenters": "issues",
+    "jira_epic_initiative_comment_engagement": "epics",
+    "jira_epic_initiative_co_commenters": "epics",
+}
+
 DEFAULT_LOOKBACK_DAYS = 90
 DEFAULT_MIN_PAIR_SCORE = 1.0
 DEFAULT_TOP_N_EDGES_PER_NODE = 0

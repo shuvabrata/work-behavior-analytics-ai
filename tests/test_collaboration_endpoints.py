@@ -21,7 +21,13 @@ from fastapi.testclient import TestClient
 import api.api_main  # noqa: F401  (importing builds the app with every router registered)
 from api.api.graph.v1 import router as graph_router
 from api.api.graph.v1 import service as graph_service
-from api.api.graph.v1.model import CollaborationNetworkResponse, EgoNetworkResponse
+from api.api.graph.v1.model import (
+    CollaborationExplainResponse,
+    CollaborationNetworkResponse,
+    EgoNetworkResponse,
+    ExplainGates,
+    ExplainPerson,
+)
 from domain.collaboration.config import (
     DEFAULT_COMMUNITY_GAP_X,
     DEFAULT_COMMUNITY_GAP_Y,
@@ -34,6 +40,7 @@ pytestmark = pytest.mark.unit
 
 ORG_PATH = "/graph/collaboration-network"
 EGO_PATH = "/graph/collaboration-network/ego"
+EXPLAIN_PATH = "/graph/collaboration-network/explain"
 
 PROBE_WEIGHT = 7.5
 """No layer's default equals this, so a dropped parameter is unambiguous."""
@@ -49,7 +56,8 @@ _ROUTES = {
 
 # Every setting each endpoint is responsible for accepting, with the default it
 # must declare. The org view owns the community-gap settings; the per-person view
-# has no communities and deliberately omits them.
+# has no communities and deliberately omits them. The explain view accepts the
+# definitional weights and the reported gates, but none of the org-topology knobs.
 EXPECTED_DEFAULTS: dict[str, dict[str, Any]] = {
     ORG_PATH: {
         **{f"w_{layer}": DEFAULT_LAYER_WEIGHTS[layer] for layer in LAYER_ORDER},
@@ -57,6 +65,7 @@ EXPECTED_DEFAULTS: dict[str, dict[str, Any]] = {
         "community_gap_y": DEFAULT_COMMUNITY_GAP_Y,
     },
     EGO_PATH: {f"w_{layer}": DEFAULT_LAYER_WEIGHTS[layer] for layer in LAYER_ORDER},
+    EXPLAIN_PATH: {f"w_{layer}": DEFAULT_LAYER_WEIGHTS[layer] for layer in LAYER_ORDER},
 }
 
 
@@ -77,10 +86,34 @@ def captured_config(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         captured["config"] = config
         return EgoNetworkResponse(total_collaborators=0, shown_collaborators=0)
 
+    def fake_explain(
+        person_a: str,
+        person_b: str,
+        config: Any = None,
+        artifact_limit: Any = 25,
+    ) -> CollaborationExplainResponse:
+        captured["config"] = config
+        return CollaborationExplainResponse(
+            person_a=ExplainPerson(wba_id=person_a, name="A"),
+            person_b=ExplainPerson(wba_id=person_b, name="B"),
+            total_weight=0.0,
+            layers=[],
+            gates=ExplainGates(
+                lookback_days=config.lookback_days,
+                min_pair_score=config.min_pair_score,
+                exclude_bots=config.exclude_bots,
+                excluded_file_suffixes=config.excluded_file_suffixes,
+                pair_meets_min_score=False,
+                person_a_is_bot=False,
+                person_b_is_bot=False,
+            ),
+        )
+
     # The router calls these as attributes of the service module, so patching the
     # module attribute is what takes effect.
     monkeypatch.setattr(graph_service, "get_collaboration_network", fake_org)
     monkeypatch.setattr(graph_service, "get_ego_network", fake_ego)
+    monkeypatch.setattr(graph_service, "get_collaboration_explain", fake_explain)
     return captured
 
 
@@ -95,12 +128,17 @@ def _request_url(path: str) -> str:
     query = [f"w_{layer}={PROBE_WEIGHT}" for layer in LAYER_ORDER]
     if path == ORG_PATH:
         query += [f"community_gap_x={PROBE_GAP_X}", f"community_gap_y={PROBE_GAP_Y}"]
+    elif path == EXPLAIN_PATH:
+        query += [
+            "person_a=github::Person::probe-a",
+            "person_b=github::Person::probe-b",
+        ]
     else:
         query.append("person=github::Person::probe")
     return f"/api/v1{path}?{'&'.join(query)}"
 
 
-@pytest.mark.parametrize("path", [ORG_PATH, EGO_PATH])
+@pytest.mark.parametrize("path", [ORG_PATH, EGO_PATH, EXPLAIN_PATH])
 def test_probed_settings_reach_the_config(
     client: TestClient, captured_config: dict[str, Any], path: str
 ) -> None:
@@ -124,7 +162,7 @@ def test_probed_settings_reach_the_config(
         assert config.community_gap_y == PROBE_GAP_Y, "community_gap_y was ignored"
 
 
-@pytest.mark.parametrize("path", [ORG_PATH, EGO_PATH])
+@pytest.mark.parametrize("path", [ORG_PATH, EGO_PATH, EXPLAIN_PATH])
 def test_route_declares_every_setting_with_the_expected_default(path: str) -> None:
     """The declared surface must cover every setting, with defaults that match.
 
@@ -159,7 +197,7 @@ def test_route_declares_every_setting_with_the_expected_default(path: str) -> No
 # would silently have flipped the status. They are now distinct types; these
 # tests pin the mapping.
 
-@pytest.mark.parametrize("path", [ORG_PATH, EGO_PATH])
+@pytest.mark.parametrize("path", [ORG_PATH, EGO_PATH, EXPLAIN_PATH])
 def test_empty_result_is_404(
     client: TestClient, captured_config: dict[str, Any], monkeypatch, path: str
 ) -> None:
@@ -169,6 +207,7 @@ def test_empty_result_is_404(
 
     monkeypatch.setattr(graph_service, "get_collaboration_network", no_data)
     monkeypatch.setattr(graph_service, "get_ego_network", no_data)
+    monkeypatch.setattr(graph_service, "get_collaboration_explain", no_data)
 
     response = client.get(_request_url(path))
 
@@ -176,7 +215,7 @@ def test_empty_result_is_404(
     assert response.json()["detail"]["error"] == "No collaboration data"
 
 
-@pytest.mark.parametrize("path", [ORG_PATH, EGO_PATH])
+@pytest.mark.parametrize("path", [ORG_PATH, EGO_PATH, EXPLAIN_PATH])
 def test_invalid_setting_is_400(client: TestClient, monkeypatch, path: str) -> None:
     """A real ValueError stays a 400 (bad configuration / bad focus id)."""
     def bad(*_args: Any, **_kwargs: Any) -> Any:
@@ -184,6 +223,7 @@ def test_invalid_setting_is_400(client: TestClient, monkeypatch, path: str) -> N
 
     monkeypatch.setattr(graph_service, "get_collaboration_network", bad)
     monkeypatch.setattr(graph_service, "get_ego_network", bad)
+    monkeypatch.setattr(graph_service, "get_collaboration_explain", bad)
 
     response = client.get(_request_url(path))
 
@@ -199,3 +239,81 @@ def test_data_unavailable_is_not_a_value_error() -> None:
     """
     assert not issubclass(CollaborationDataUnavailable, ValueError)
     assert issubclass(CollaborationDataUnavailable, LookupError)
+
+
+# ---------------------------------------------------------------------------
+# The explain endpoint's declared surface
+# ---------------------------------------------------------------------------
+
+def _explain_query_params() -> set[str]:
+    return {param.name for param in _ROUTES[EXPLAIN_PATH].dependant.query_params}
+
+
+@pytest.mark.parametrize("missing", ["person_a", "person_b"])
+def test_explain_requires_both_person_ids(client: TestClient, missing: str) -> None:
+    """person_a and person_b are both required; omitting either is a 422."""
+    params = {"person_a": "github::Person::a", "person_b": "github::Person::b"}
+    del params[missing]
+
+    response = client.get(f"/api/v1{EXPLAIN_PATH}", params=params)
+
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("name", ["person_a", "person_b"])
+def test_explain_person_id_is_declared_required(name: str) -> None:
+    """Both person ids carry required=True on the route's declared surface."""
+    by_name = {param.name: param for param in _ROUTES[EXPLAIN_PATH].dependant.query_params}
+    assert name in by_name, f"{name} is not declared on the explain route"
+    assert by_name[name].field_info.is_required() is True, f"{name} is declared optional"
+
+
+def test_explain_does_not_declare_org_only_knobs() -> None:
+    """The org-topology knobs and the ego knobs are not on this route's surface.
+
+    FastAPI drops undeclared params silently, so this asserts on the route's
+    declared parameter names, not on a request round-trip.
+    """
+    declared = _explain_query_params()
+    forbidden = {
+        "top_n_edges_per_node",
+        "community_gap_x",
+        "community_gap_y",
+        "ensure_min_connection",
+        "max_collaborators",
+        "focus_id",
+    }
+    leaked = sorted(forbidden & declared)
+    assert leaked == [], f"explain route declares org/ego-only params: {leaked}"
+
+
+def test_explain_declares_reported_gates() -> None:
+    """min_pair_score and exclude_bots are declared so the caller's values reach the config.
+
+    They are never *bound* to Cypher — that half is asserted in
+    tests/test_collaboration_explain.py, which reaches the real service.
+    """
+    declared = _explain_query_params()
+    assert "min_pair_score" in declared
+    assert "exclude_bots" in declared
+    assert "artifact_limit" in declared
+
+
+def test_explain_reported_gates_reach_the_config(
+    client: TestClient, captured_config: dict[str, Any]
+) -> None:
+    """The caller's min_pair_score and exclude_bots are parsed into the config."""
+    response = client.get(
+        f"/api/v1{EXPLAIN_PATH}",
+        params={
+            "person_a": "github::Person::a",
+            "person_b": "github::Person::b",
+            "min_pair_score": 12.5,
+            "exclude_bots": "false",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    config = captured_config["config"]
+    assert config.min_pair_score == 12.5
+    assert config.exclude_bots is False

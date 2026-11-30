@@ -14,7 +14,7 @@ Usage:
     ])
 """
 
-from collections.abc import Set as AbstractSet
+from collections.abc import Callable, Mapping, Set as AbstractSet
 from typing import Any
 
 import itertools
@@ -912,11 +912,72 @@ def _panel_metric_key_cell(key: Any) -> Any:
     )
 
 
-def render_properties_table(items: list[Any]) -> html.Table:
+def _weight_value_cell(value: Any, cell_context: Mapping[str, Any]) -> Any:
+    """Render the ``weight`` value cell as an Explain link plus a copy icon.
+
+    Mirrors the plain branch's structure (a ``details-prop-value-wrap`` span
+    carrying the formatted value and a ``dcc.Clipboard``), but the value text is
+    an :class:`~dash.html.A` carrying the id the explain callback targets.  The
+    formatted string is identical to the plain path's ``str(value)``, so the
+    number on screen does not change.
+
+    Returns ``None`` when the context carries no explain-link prefix, so a
+    ``weight`` row rendered without the explain feature (the graph page's edge
+    panel, the timeline modal) stays plain text.
+    """
+    prefix = cell_context.get("explain_link_prefix")
+    if not prefix:
+        return None
+    str_value = str(value)
+    return html.Span(
+        [
+            html.A(
+                str_value,
+                id=f"{prefix}-explain-link",
+                n_clicks=0,
+                role="button",
+                title="Explain how this weight was calculated",
+                style=DETAILS_TABLE_LINK_STYLE,
+            ),
+            dcc.Clipboard(
+                content=str_value,
+                className="details-prop-icon details-prop-icon--copy",
+                title="Copy",
+            ),
+        ],
+        className="details-prop-value-wrap",
+    )
+
+
+#: How a property *value* cell renders when it is more than a plain string.
+#: Keyed by property name; keys with no entry keep today's exact behaviour.
+#: Mirrors ``_PANEL_METRIC_TOOLTIPS`` -- the registry tolerates a missing entry,
+#: so the plain path stays byte-identical.  A decorator runs only when
+#: ``render_properties_table`` is given a ``cell_context``; it receives the raw
+#: value and the context, and returns the replacement cell children (or
+#: ``None`` to keep the plain rendering).
+_PANEL_VALUE_DECORATORS: dict[str, Callable[[Any, Mapping[str, Any]], Any]] = {
+    "weight": _weight_value_cell,
+}
+
+
+def render_properties_table(
+    items: list[Any],
+    *,
+    cell_context: Mapping[str, Any] | None = None,
+) -> html.Table:
     """Render (key, value) pairs as an Executive Dashboard tabular layout.
 
     The single shared ``(key, value)`` table renderer: used by the graph right
     panel, the collaboration network right panel and the timeline detail modal.
+
+    ``cell_context`` is opt-in and defaults to ``None``, which leaves every row
+    rendering exactly as it did before the decorator registry existed.  When a
+    context is supplied, a key with an entry in ``_PANEL_VALUE_DECORATORS`` may
+    have its value cell replaced; the decorator runs only after the date / URL /
+    monospace / plain branches have run, so the standard formatting, the
+    copy-to-clipboard icon and the copy/mono rules are unaffected for every
+    other key.
     """
     rows = []
     for key, value in items:
@@ -1001,6 +1062,12 @@ def render_properties_table(items: list[Any]) -> html.Table:
                 ],
                 className="details-prop-value-wrap",
             )
+        if cell_context is not None:
+            decorator = _PANEL_VALUE_DECORATORS.get(str(key))
+            if decorator is not None:
+                decorated = decorator(value, cell_context)
+                if decorated is not None:
+                    value_cell = decorated
         rows.append(html.Tr(
             [
                 html.Td(_panel_metric_key_cell(key), style=DETAILS_TABLE_KEY_STYLE),
@@ -1057,6 +1124,8 @@ def build_element_properties_content(
     data: dict[str, Any],
     *,
     expand_node_enabled: bool = True,
+    explain_edge_enabled: bool = False,
+    edge_action_prefix: str | None = None,
 ) -> html.Div:
     """Build the properties panel content for a selected node or edge.
 
@@ -1073,10 +1142,26 @@ def build_element_properties_content(
         data: Cytoscape element ``data`` dict (from ``selectedNodeData[0]``
             or ``tapEdgeData``).
         expand_node_enabled: Whether the Expand Node button should be active.
+        explain_edge_enabled: Whether the edge's ``weight`` value cell becomes an
+            Explain link.  The link is the value itself, carrying the id
+            ``{edge_action_prefix}-explain-link``; it is emitted via the value
+            decorator registry rather than as a component passed through the
+            table's value channel (which stringifies).  Ignored for nodes.
+        edge_action_prefix: The page prefix for the Explain link's id.  Required
+            when ``explain_edge_enabled`` is true; a caller cannot silently emit
+            an id of ``"None-explain-link"``.
 
     Returns:
         An ``html.Div`` containing the formatted properties panel content.
+
+    Raises:
+        ValueError: If ``explain_edge_enabled`` is true and ``edge_action_prefix``
+            is None.
     """
+    if explain_edge_enabled and edge_action_prefix is None:
+        raise ValueError(
+            "edge_action_prefix is required when explain_edge_enabled is True"
+        )
     is_edge = data.get("elementType") == "edge"
 
     if not is_edge:
@@ -1145,7 +1230,15 @@ def build_element_properties_content(
     if properties:
         meta_items += sorted(properties.items())
 
-    return html.Div([header, render_properties_table(meta_items)])
+    cell_context = (
+        {"explain_link_prefix": edge_action_prefix} if explain_edge_enabled else None
+    )
+    edge_content: list[Any] = [
+        header,
+        render_properties_table(meta_items, cell_context=cell_context),
+    ]
+
+    return html.Div(edge_content)
 
 
 def create_info_card(title: str, content: str, accent_color: str | None = None) -> html.Div:

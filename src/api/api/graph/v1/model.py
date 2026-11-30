@@ -296,6 +296,95 @@ class EgoNetworkResponse(BaseModel):
     )
 
 
+class ExplainRole(BaseModel):
+    """The part one person played on one artifact."""
+
+    person: str = Field(..., description="wba_id of the Person who held this role")
+    role: str = Field(..., description="Role held, e.g. 'reviewer' or 'author'")
+
+
+class ExplainArtifact(BaseModel):
+    """One piece of evidence behind a layer's contribution to a pair's weight."""
+
+    kind: str = Field(..., description="Artifact node kind, e.g. 'Issue' or 'PullRequest'")
+    wba_id: str = Field(..., description="Canonical WBA id of the artifact")
+    label: str = Field(..., description="Display label (coalesce of _display_name and id)")
+    url: Optional[str] = Field(
+        default=None,
+        description="Artifact source URL when the connector supplied one; None otherwise",
+    )
+    roles: Optional[List[ExplainRole]] = Field(
+        default=None,
+        description="Populated on directional layers only; absent (None) on symmetric layers",
+    )
+
+
+class ExplainLayer(BaseModel):
+    """The derivation of one collaboration layer's contribution to a pair's weight."""
+
+    key: str = Field(..., description="Layer key, e.g. 'pr_reviews'")
+    label: str = Field(..., description="Human-readable layer name")
+    enabled: bool = Field(..., description="Whether the layer is enabled in the applied config")
+    weight: float = Field(..., description="Configured weight for this layer")
+    damping: Literal["raw", "log"] = Field(..., description="Damping mode: raw count or log(count + 1)")
+    unit: str = Field(..., description="Count unit, e.g. 'pull requests'")
+    evidence_count: int = Field(
+        ...,
+        description="The scoring query's own count expression; this is what sub_score is computed from",
+    )
+    raw_score: float = Field(..., description="evidence_count as a float, before weighting")
+    sub_score: float = Field(..., description="This layer's contribution to total_weight")
+    artifacts: List[ExplainArtifact] = Field(
+        default_factory=list,
+        description="De-duplicated evidence, capped at the requested artifact_limit",
+    )
+    artifacts_total: int = Field(
+        ...,
+        description="Distinct artifacts this layer bound; <= evidence_count for plain-count layers",
+    )
+    truncated: bool = Field(..., description="True when artifacts were capped below artifacts_total")
+
+
+class ExplainGates(BaseModel):
+    """The gates the query applied and the ones it accepted-but-reported only."""
+
+    lookback_days: int = Field(..., description="Window, in days, applied inside the query")
+    min_pair_score: float = Field(..., description="Reported value; never bound by the explain query")
+    exclude_bots: bool = Field(..., description="Reported value; never bound by the explain query")
+    excluded_file_suffixes: List[str] = Field(
+        ..., description="File suffixes excluded inside the shared-file layer"
+    )
+    pair_meets_min_score: bool = Field(..., description="Whether total_weight meets min_pair_score")
+    person_a_is_bot: bool = Field(..., description="Whether person_a's name ends with '[bot]'")
+    person_b_is_bot: bool = Field(..., description="Whether person_b's name ends with '[bot]'")
+
+
+class ExplainPerson(BaseModel):
+    """One endpoint of the explained pair, in the canonical orientation the query returned."""
+
+    wba_id: str = Field(..., description="Canonical WBA id of the Person")
+    name: str = Field(..., description="Display name of the Person")
+
+
+class CollaborationExplainResponse(BaseModel):
+    """Full derivation of one collaboration pair's weight (decision 7).
+
+    All 18 layers are always present, including zero-count and disabled ones, so
+    ``enabled`` distinguishes "off" from "no evidence".
+    """
+
+    person_a: ExplainPerson = Field(..., description="Canonical first Person of the pair")
+    person_b: ExplainPerson = Field(..., description="Canonical second Person of the pair")
+    total_weight: float = Field(..., description="Sum of sub_score over enabled layers")
+    layers: List[ExplainLayer] = Field(
+        default_factory=list, description="One entry per layer in LAYER_ORDER (always 18)"
+    )
+    gates: ExplainGates = Field(..., description="Applied and reported gates")
+    config: Dict[str, Any] = Field(
+        default_factory=dict, description="Applied collaboration configuration"
+    )
+
+
 class PaginationMeta(BaseModel):
     """Pagination metadata for expansion results."""
     

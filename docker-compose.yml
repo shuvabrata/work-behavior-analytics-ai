@@ -228,7 +228,7 @@ services:
       start_period: 30s
 
   neo4j:
-    image: neo4j:5.26.33-community
+    image: neo4j:5.26.34-community
     container_name: wba-ai-neo4j
     ports:
       - "7474:7474"  # HTTP

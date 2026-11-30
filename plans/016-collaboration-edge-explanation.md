@@ -2,18 +2,20 @@
 
 ## Status
 
-IN PROGRESS — Steps 1, 2, 3, 3b, 3c and 3d COMPLETE and accepted. **Step 4 not
-started** — further improvements are queued ahead of it. Two phases: the explain
-API (phase 1), then the UI that consumes it (phase 2). Phase 2 depends on phase 1
-landing.
+COMPLETE pending the operator's browser pass — Steps 1, 2, 3, 3b, 3c, 3d and 4
+are all done, reviewed and accepted. The only outstanding item is the end-to-end
+browser confirmation across both collaboration pages (the `ui` container has no
+source bind-mount, so it cannot be automated from here).
 
-The feature as it stands: `GET /api/v1/graph/collaboration-network/explain`
-returns the 18-layer derivation of one pair's weight, reconciling exactly with the
-scoring query at ~30 ms per pair. On the collaboration pages, the edge panel's
-**`weight` value** is the Explain affordance (decision 20) and opens a modal that
-renders only the contributing layers — coloured by node type, sortable by
-contribution, with two-level artifact disclosure and a source link plus a Graph
-deep-link per artifact.
+The feature: `GET /api/v1/graph/collaboration-network/explain` returns the
+18-layer derivation of one pair's weight, reconciling exactly with the scoring
+query at ~30 ms per pair. On the collaboration pages, the edge panel's **`weight`
+value** is the Explain affordance (decision 20) and opens a modal that renders
+only the contributing layers — coloured by node type, with two-level artifact
+disclosure, a source link and a Graph deep-link per artifact. The scoring query
+is byte-identical; the design doc in `docs/design/collaboration-network-design.md`
+documents the endpoint (§5.3), the invariant (§3), the query shape (§3.1) and the
+affordance (§6.9).
 
 ### Gate 3 record — REVISE (2026-11-29)
 
@@ -1696,32 +1698,127 @@ the table's value styling. No test depends on it.
 
 ### Step 4: Docs and the full gate
 
-**4a. Design doc.** In `docs/design/collaboration-network-design.md`:
+**4a. Design doc.** In `docs/design/collaboration-network-design.md`. The doc must
+describe the feature **as it now stands**, i.e. including everything Steps 3b–3d
+added — not the mid-Step-3 state this section was first written against.
 
-- Add the explain endpoint to §5's table and a subsection for its response shape
-  and the definitional-vs-output gate distinction (decision 9).
-- Add the Explain affordance to §6 (the modal, the `explain_edge_enabled`
-  scoping, the two-level disclosure, the per-page prefix).
-- Add the new files to §11's *Where things live* table.
-- Add the reconciliation invariant to §3 — it is a property of the score, so it
-  belongs with the score, not with the endpoint.
-- **Correct two stale claims:**
-  - §6.7's table and prose say the collaboration pages call the service in
-    process. They call the API over HTTP via `api_client`. Fix the table, the
-    prose and the §6.8 reference that repeats it.
-  - §6.8 and §11 both name the config module as
-    `src/api/analytics/collaboration/config.py`. It is
-    `src/domain/collaboration/config.py`.
+- **§5** — add the explain endpoint to the table ("Two GET endpoints" becomes
+  three), and a subsection for its response shape and the definitional-vs-output
+  gate distinction (decision 9: window / layer enablement / weights / suffix
+  exclusion define the score; `min_pair_score`, `exclude_bots` and `focus_id` are
+  accepted and reported but never bound).
+- **§3** — add the reconciliation invariant: for any pair,
+  `sum(sub_score over enabled layers)` equals the scoring query's
+  `total_collaboration_score` under the same definitional config. It is a property
+  of the score, so it belongs with the score, not with the endpoint.
+- **§3.1** — the section is titled "The two-stage shape of the query" and describes
+  the `CALL { … }` blocks plus the outer `WHERE` as if that were the only shape.
+  Note that the **explain query has no outer stage** and that its pair predicate is
+  pushed **into each block's `WHERE`**, so the traversal expands only the two
+  requested people rather than the whole graph. That is a deliberate divergence and
+  the reason a single pair resolves in ~30 ms rather than ~8 s.
+- **§6** — the Explain affordance: the modal, the per-page prefix, the two-level
+  artifact disclosure, the hide-non-contributing-layers rule with its
+  hidden-count footer, and the type-colour scheme. The colour section should point
+  at the shared palette (`graph.node.*` tokens, reached through
+  `_ARTIFACT_KIND_COLORS`) rather than restating hex values, since the graph,
+  search and this modal are one colour system.
+- **§7** (Visual encodings) — record that artifact **type** now carries its node
+  colour inside the explain modal (accent bar per layer by dominant kind, dot per
+  artifact by its own kind), reusing the same tokens as the graph and search.
+- **§11** — add the new files to *Where things live*:
+  `src/api/analytics/collaboration/queries/collaboration_explain.cypher`,
+  `src/api/analytics/collaboration/explain.py`,
+  `src/ui/components/collaboration_explain.py`, `src/ui/graph_deeplink.py`.
+- **§9.1** (Adding a collaboration layer) — the list of places a new layer must be
+  touched now also includes the explain query, `LAYER_DAMPING` and `LAYER_UNITS`
+  in `src/domain/collaboration/config.py`, the `w_*` literal defaults on the
+  explain route, and the `kind`/`url` keys in the explain query's artifact map.
 
-  Per the repo's doc rules, state facts only — no meta-explanations of why a
-  passage exists or why wording was chosen — and name modules, never line
-  numbers.
+- **Correct the stale claims.** Each of these is factually wrong today and was
+  verified against the working tree:
 
-**4b. Full gate.** All four static gates, the full unit suite, and the live
-per-layer validation suite.
+  | Line context | Says | Truth |
+  |---|---|---|
+  | §5 prose ("These endpoints are a **peer surface, not the pages' backend**…") | the UI calls the service in process and never issues an HTTP request | the collaboration pages call the API over HTTP via `ui/api_client.py`; fix it here as well as in §6.7 |
+  | §6.7 heading, prose and its table row | pages import the service and call it directly, in process | they call `/api/v1/graph/collaboration-network[/ego]` over HTTP |
+  | §6.8 ("The in-process path of §6.7…") | repeats the same claim | correct the reference along with §6.7 |
+  | §6.8, §9.2, §11 | the config module is `src/api/analytics/collaboration/config.py` | it is `src/domain/collaboration/config.py` |
 
-**Gate 4:** all four CI gates green; the doc sweep complete; the operator
-confirms the feature end to end in the browser.
+  Note the plan originally listed only §6.7/§6.8 and two config-path sites; §5
+  and §9.2 carry the same two errors and a grep for both strings finds every
+  occurrence. Fix all of them — a half-corrected doc is worse than an obviously
+  stale one.
+
+  Per the repo's doc rules: **state facts only** — no meta-explanations of why a
+  passage exists or why wording was chosen — and **name modules, never line
+  numbers**.
+
+**4b. Full gate.** All four static gates, the full unit suite
+(`pytest -m unit tests -q`), and the live per-layer validation suite
+(`pytest tests/z_collab_validation/`). Note the validation suite reports
+pre-existing FAILs for layers with no activity in this graph (sprint, epic,
+confluence, jira) — those come from the scoring query's own single-layer check,
+are not a regression, and should be reported as-is rather than "fixed".
+
+**Gate 4:** all four CI gates green; the doc sweep complete, with §5 and §9.2
+corrected as well as §6.7/§6.8; `collaboration_score.cypher` still byte-identical;
+and the operator confirms the feature end to end in the browser.
+
+#### Gate 4 evidence (2026-11-30)
+
+Step 4 landed uncommitted on `feature/explain-edge`. **The only file changed is
+`docs/design/collaboration-network-design.md` (+189/−40)** — `git diff
+--name-only -- src/` is empty, so the sweep is docs-only as required, and
+`collaboration_score.cypher` is byte-identical.
+
+- **The stale claims are fixed at every occurrence, verified by grep.**
+  `in process|in-process` **5 → 1**, and `analytics/collaboration/config.py`
+  **3 → 0**.
+  - The single surviving `in-process` hit is line 89's Mermaid label
+    `subgraph analyse["Analysis (Python, in-process)"]`, which names the
+    NetworkX/Louvain **pipeline stage**, not the pages' transport. Correct as-is;
+    deliberately left alone rather than changed to make a grep clean.
+  - Beyond the plan's own list, three further carriers of the same in-process
+    error were found and fixed that the table did not name: the §6.2 sequence
+    diagram (a "Service layer" participant and `call the service` arrow, now an
+    API participant and the real `GET` URL), the §5.2 paragraph (the response
+    "not on the path a user's browser takes" — it is), and a §6.5 import example
+    naming `app.common.person_network_url` instead of
+    `domain.person_network_url`. All are the same class of error and would have
+    left the doc self-contradictory once §5/§6.7 were corrected.
+- **Doc rules honoured, verified by grep:** no plan/step/decision references, no
+  `file:line` citations (module names only), facts stated without meta-commentary.
+- **The new sections match the code.** Sampled against the implementation:
+  §5.3's response fields and the definitional-vs-output-only gate split; §3.1's
+  "the explain query is a second shape: one stage, not two" with the predicate
+  pushed into each block's `MATCH` and the seconds-vs-tens-of-milliseconds
+  reasoning; §6.9's per-key value-cell registry, per-page prefixed link id, the
+  three-way hidden-count footer (*no activity* / *zero weight* / *disabled*), and
+  the accent bar by **dominant** kind with a dot by each artifact's own kind.
+- **§11** now lists all four new files and the corrected config path; **§7**
+  records that artifact type carries its node colour in the modal via the shared
+  `graph.node.*` tokens.
+- **Gates (reported by the executor; the reviewer did not re-run them).**
+  `mypy src/` → 349 files clean. `pylint src --score=y` → 10.00/10.
+  `bandit -c .bandit.yml -r src/ -lll` → High: 0, Medium: 0, Low: 27.
+  `pytest -m unit tests -q` → **2901 passed, 2 skipped**.
+  `pytest tests/z_collab_validation/` → **9 failed, 19 passed, 9 skipped**, where
+  the 9 failures are exactly the pre-existing no-activity layers
+  (`sprint_coworkers`, `epic_overlap`, the four `confluence_*` and three
+  `jira_*` layers), from the scoring query's own single-layer check — reported
+  as-is, not suppressed. The explain-specific check (`-k explain`) passes.
+
+**Why the suite was not re-run:** the sweep changed one Markdown file and no
+source. `git diff --name-only -- src/` being empty is a stronger and cheaper
+proof that the unit suite cannot have been affected than a green run would be;
+the right verification for a docs change is that its factual claims match the
+code, which is what was checked instead.
+
+**Outstanding — the operator's end-to-end browser pass** across both
+collaboration pages: the weight value opens the modal, only contributing layers
+appear, layers expand/collapse, an artifact's source and Graph icons open in new
+tabs, and no Explain link remains below the properties table.
 
 ## Test plan
 

@@ -309,6 +309,10 @@ class ExplainArtifact(BaseModel):
     kind: str = Field(..., description="Artifact node kind, e.g. 'Issue' or 'PullRequest'")
     wba_id: str = Field(..., description="Canonical WBA id of the artifact")
     label: str = Field(..., description="Display label (coalesce of _display_name and id)")
+    url: Optional[str] = Field(
+        default=None,
+        description="Artifact source URL when the connector supplied one; None otherwise",
+    )
     roles: Optional[List[ExplainRole]] = Field(
         default=None,
         description="Populated on directional layers only; absent (None) on symmetric layers",

@@ -29,6 +29,7 @@ from ui import api_client
 from ui.api_client import ApiError
 from ui.collaboration_params import explain_query_params, translate_api_error
 from ui.components.common import create_alert
+from ui.graph_deeplink import graph_deep_link_for_node
 from ui.styles import (
     COLOR_GRAY_MEDIUM,
     COLOR_NAVY,
@@ -123,14 +124,77 @@ def _layer_sort_key(layer: dict[str, Any]) -> tuple[float, int]:
     return (-float(layer.get("sub_score", 0.0)), rank)
 
 
-def _artifact_line(artifact: dict[str, Any]) -> str:
-    """One artifact as ``label`` plus the role text where the layer carries one."""
+def _artifact_line(artifact: dict[str, Any]) -> html.Span:
+    """One artifact as a plain ``label`` span plus the role text where present.
+
+    The label is deliberately **not** a link: the row's trailing icons are the
+    only affordances, and a clickable label would compete with them.
+    """
     label = artifact.get("label") or artifact.get("wba_id") or "(unlabelled)"
     roles = artifact.get("roles") or []
     if roles:
         role_text = ", ".join(str(role.get("role", "")) for role in roles)
-        return f"{label} — {role_text}"
-    return label
+        text = f"{label} — {role_text}"
+    else:
+        text = label
+    return html.Span(text)
+
+
+#: The trailing per-artifact icon style — muted, spaced, and non-underlined.
+_ARTIFACT_ICON_STYLE = {
+    "color": COLOR_GRAY_MEDIUM,
+    "fontSize": FONT_SIZE_XSMALL,
+    "marginLeft": "8px",
+    "flex": "0 0 auto",
+}
+
+
+def _is_well_formed_wba_id(wba_id: Any) -> bool:
+    """Whether *wba_id* is a ``{source}::{type}::{id}`` key.
+
+    ``graph_deep_link_for_node`` splits on ``::`` and raises on a malformed id;
+    a modal must never blank on one artifact, so the call site gates on this
+    first.  Only the first two separators split — the id itself may contain
+    ``::``.
+    """
+    parts = str(wba_id or "").split("::", 2)
+    return len(parts) == 3 and all(parts)
+
+
+def _artifact_links(artifact: dict[str, Any]) -> list[html.A]:
+    """The trailing icons for one artifact — each rendered only if it has a target.
+
+    The external-link icon is emitted only when the artifact carries a ``url``
+    (connector coverage is uneven — ``File``/``PullRequest`` always, ``Sprint``
+    never), so it is never a dead link.  The graph icon is emitted only for a
+    well-formed ``wba_id`` — every artifact the query emits has one.
+    """
+    links: list[html.A] = []
+    url = artifact.get("url")
+    if url:
+        links.append(
+            html.A(
+                html.I(className="fas fa-external-link-alt"),
+                href=url,
+                target="_blank",
+                rel="noopener noreferrer",
+                title="Open in source",
+                style=_ARTIFACT_ICON_STYLE,
+            )
+        )
+    wba_id = artifact.get("wba_id")
+    if _is_well_formed_wba_id(wba_id):
+        links.append(
+            html.A(
+                html.I(className="fas fa-diagram-project"),
+                href=graph_deep_link_for_node(str(wba_id)),
+                target="_blank",
+                rel="noopener noreferrer",
+                title="Open in Graph",
+                style=_ARTIFACT_ICON_STYLE,
+            )
+        )
+    return links
 
 
 def _artifacts_footer(shown: int, artifacts_total: int, evidence_count: int) -> str | None:
@@ -228,7 +292,11 @@ def _layer_row(layer: dict[str, Any], prefix: str) -> html.Div:
 
     lines: list[Any] = [
         html.Div(
-            [_artifact_dot(str(artifact.get("kind", ""))), _artifact_line(artifact)],
+            [
+                _artifact_dot(str(artifact.get("kind", ""))),
+                _artifact_line(artifact),
+                *_artifact_links(artifact),
+            ],
             style={
                 "fontSize": FONT_SIZE_XSMALL,
                 "padding": "2px 0 2px 2px",

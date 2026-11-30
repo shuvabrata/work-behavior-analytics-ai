@@ -240,6 +240,53 @@ def test_truncated_marker_set_when_artifacts_capped() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 3c: artifact url round-trip
+# ---------------------------------------------------------------------------
+
+def test_artifact_url_round_trips_when_present() -> None:
+    """An artifact carrying a ``url`` yields it on the response model."""
+    artifacts = [
+        {
+            "kind": "File",
+            "wba_id": "github::File::src/a.py",
+            "label": "src/a.py",
+            "url": "https://github.com/org/repo/blob/main/src/a.py",
+        }
+    ]
+    records = [_layer_record("shared_file_commits", evidence_count=1, artifacts=artifacts)]
+    breakdown = {layer.key: layer for layer in build_layer_breakdown(records, _config())}
+
+    assert breakdown["shared_file_commits"].artifacts[0].url == (
+        "https://github.com/org/repo/blob/main/src/a.py"
+    )
+
+
+def test_artifact_url_absent_yields_none_not_the_string_none() -> None:
+    """A missing ``url`` must be ``None`` — a naive ``str()`` produces the
+    string ``"None"``, which would render a dead external link in the modal."""
+    artifacts = [{"kind": "Sprint", "wba_id": "jira::Sprint::1", "label": "Sprint 1"}]
+    records = [_layer_record("sprint_coworkers", evidence_count=1, artifacts=artifacts)]
+    breakdown = {layer.key: layer for layer in build_layer_breakdown(records, _config())}
+
+    url = breakdown["sprint_coworkers"].artifacts[0].url
+    assert url is None
+    assert url != "None"
+
+
+def test_artifact_explicit_null_url_yields_none() -> None:
+    """The query emits ``url: null`` for an artifact without one; that is None."""
+    artifacts = [
+        {"kind": "Issue", "wba_id": "github::Issue::1", "label": "iss", "url": None}
+    ]
+    records = [_layer_record("github_issue_co_commenters", evidence_count=1, artifacts=artifacts)]
+    breakdown = {
+        layer.key: layer for layer in build_layer_breakdown(records, _config())
+    }
+
+    assert breakdown["github_issue_co_commenters"].artifacts[0].url is None
+
+
+# ---------------------------------------------------------------------------
 # Reconciliation
 # ---------------------------------------------------------------------------
 

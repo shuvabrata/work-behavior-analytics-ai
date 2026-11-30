@@ -2,10 +2,16 @@
 
 ## Status
 
-IN PROGRESS — **Steps 1 and 2 COMPLETE**; **Step 3 landed but REVISE** (two
-defects, being fixed as Step 3b); Step 4 not started. Two phases: the explain API
-(phase 1), then the UI that consumes it (phase 2). Phase 2 depends on phase 1
+IN PROGRESS — Steps 1, 2, 3, 3b and 3c COMPLETE and accepted. **Step 4 not
+started** — further improvements are queued ahead of it. Two phases: the explain
+API (phase 1), then the UI that consumes it (phase 2). Phase 2 depends on phase 1
 landing.
+
+The feature as it stands: `GET /api/v1/graph/collaboration-network/explain`
+returns the 18-layer derivation of one pair's weight, reconciling exactly with the
+scoring query at ~30 ms per pair; the modal opens instantly with a spinner, shows
+only contributing layers coloured by node type, discloses artifacts two levels
+deep, and gives each artifact a source link and a Graph deep-link.
 
 ### Gate 3 record — REVISE (2026-11-29)
 
@@ -1330,6 +1336,166 @@ the map and matching `"layer-collapse"` in the key plus `"callback" in value`
 id. Reported as a test defect, not a product defect — but it must be fixed,
 because these two tests are the ones that prove the new disclosure works, and they
 currently error rather than pass.
+
+---
+
+### Step 3c: Artifact URLs and per-artifact graph links
+
+**Goal:** each artifact line in the modal carries two trailing icons — open the
+artifact's own URL, and open the Graph page on that node — while the label text
+stays plain, unclickable text.
+
+This step depends on Step 3b (the modal and its row structure). It is independent
+of Step 4.
+
+**3c-i. Return `url` from the explain query.** All 8 artifact kinds the query emits
+declare a `url` field on their connector dataclass
+(`Issue`, `PullRequest`, `File`, `Sprint`, `Epic`, `Initiative`, `Page`,
+`Blogpost`), and the persistence layer writes it conditionally, so the property is
+present when the connector supplied one and absent otherwise.
+
+Measured on the live graph (2026-11-30), coverage is real but uneven — which is
+why the icon must be conditional, not assumed:
+
+| label | total | with `url` | coverage |
+|---|---|---|---|
+| `File` | 85058 | 85058 | 100% |
+| `PullRequest` | 2646 | 2646 | 100% |
+| `Epic` | 6 | 6 | 100% |
+| `Blogpost` | 2 | 2 | 100% |
+| `Page` | 19 | 18 | 95% |
+| `Issue` | 4594 | 2646 | 58% |
+| `Sprint` | 2 | 0 | 0% |
+| `Initiative` | 0 | 0 | — |
+
+So the highest-volume evidence (files, PRs) always links, `Issue` links about six
+times in ten, and `Sprint` never does today. The design must therefore render the
+external-link icon **only when `url` is present** — never a placeholder or a dead
+link.
+
+Add `url: <artifact>.url` to the artifact map in **all 18 blocks** of
+`collaboration_explain.cypher`. No `coalesce` is needed: a missing property
+yields `null`, which is what the UI wants. No new traversal and no index
+implication — this is one property read per already-bound artifact row.
+
+**3c-ii. Response model.** Add `url: str | None = None` to `ExplainArtifact` in
+`src/api/api/graph/v1/model.py`, and carry it through `_build_artifact` in
+`src/api/analytics/collaboration/explain.py` (`str(raw["url"])` when present,
+else `None`).
+
+**3c-iii. A shared graph deep-link module — new `src/ui/graph_deeplink.py`.**
+`graph_deep_link(lane_wba_id, related_wba_id)` and its `_node_pattern` helper
+currently live in `src/ui/pages/timeline/helpers.py`. They must move, not be
+copied: a page-internal module cannot be imported by a shared component without a
+circular import, and `search.py` already has its own simpler variant, so a third
+copy is the wrong answer.
+
+- **Move** `_node_pattern` and `graph_deep_link` into `src/ui/graph_deeplink.py`,
+  preserving their docstrings (they record the two non-obvious constraints: the
+  per-label `id` index requiring a label-scoped `MATCH`, and the Person
+  `IdentityMapping` + `MAPS_TO` hop that resolves a deduped provider identity).
+- **Add `graph_deep_link_for_node(wba_id)`** — the single-node form the modal
+  needs: `MATCH <pattern> OPTIONAL MATCH (n)-[r]-(m) RETURN n, r, m LIMIT 50`.
+  Name the variable consistently with `graph_deep_link`'s own single-node branch.
+- `src/ui/pages/timeline/helpers.py` **re-imports** both names from the new module
+  and keeps re-exporting them, so `src/ui/pages/timeline/callbacks.py`'s
+  `from .helpers import graph_deep_link` and
+  `tests/test_activity_timeline_detail_modal.py`'s imports of `_node_pattern` and
+  `graph_deep_link` keep working unchanged. Re-export via `__all__` is not
+  needed here (they are already module-level names), but the imports must be
+  real, not `# noqa`-suppressed and unused.
+- **The existing timeline tests are the regression gate for this move** —
+  `tests/test_activity_timeline_detail_modal.py` has 5 tests over these two
+  functions, including the deduped-Person hop and label-scoping cases. They must
+  pass unchanged. If they need editing, the move changed behaviour and is wrong.
+
+**3c-iv. Two icons per artifact line.** In `_artifact_line` /
+the artifact row builder in `src/ui/components/collaboration_explain.py`:
+
+- Keep the label as a plain `html.Span` — **the text is not a link**, per the
+  operator's requirement.
+- Append, at the end of the line, each rendered **only when its target exists**:
+  - external URL → `html.A(html.I(className="fas fa-external-link-alt"),
+    href=artifact["url"], target="_blank", rel="noopener noreferrer")`
+  - graph node → `html.A(html.I(className="fas fa-diagram-project"),
+    href=graph_deep_link_for_node(artifact["wba_id"]), target="_blank",
+    rel="noopener noreferrer")`
+- Font Awesome 6.4.0 is already loaded in `src/ui/layout.py`, and the details
+  table already uses `fa-external-link-alt`; reuse those exact class names rather
+  than introducing new ones.
+- **`target="_blank"` is required, not stylistic.** Navigating the same tab away
+  from the collaboration page and back destroys the page's state (selected edge,
+  scroll, filters) and would close the modal. A new tab preserves it. The
+  timeline's own Graph link does the same.
+- Give each icon a `title` (e.g. "Open in source" / "Open in Graph") — the icon
+  alone is not self-describing, and it is the accessible name.
+- The artifact row is already a flex container (the colour dot from 3b-vii), so
+  append the icons without restructuring it.
+
+**3c-v. Tests.**
+- `url` round-trips: a stubbed record with a `url` yields it on the artifact; a
+  record without one yields `None` (not the string `"None"` — that is the trap a
+  naive `str()` produces).
+- Icon presence is conditional: an artifact **with** `url` renders the external
+  icon; **without** renders only the graph icon. Both directions asserted, so a
+  leak fails.
+- The label text is **not** an `html.A` — walk the tree and assert the label span
+  has no `href`, and that exactly two anchors exist per fully-populated artifact.
+- The graph link targets `/app/graph?cypher=` and its Cypher is **label-scoped**
+  for a non-Person kind and **mapping-anchored** for a Person kind, mirroring the
+  timeline suite's existing assertions.
+- The move: the timeline suite passes unchanged (see 3c-iii).
+
+**Gate 3c:** all four static gates green; the five-suite command plus
+`tests/test_activity_timeline_detail_modal.py` green; `collaboration_score.cypher`
+still byte-identical; a real pair's artifacts carry a working source URL where the
+connector supplied one, and both icons open in new tabs with the Graph page
+opening the right node.
+
+#### Gate 3c record — ACCEPTED (2026-11-30)
+
+Step 3c landed in the working tree, uncommitted, on `feature/explain-edge`. All
+sub-steps verified by the reviewer, not taken from the report.
+
+- **The move is behaviour-preserving — proven, not asserted.**
+  `tests/test_activity_timeline_detail_modal.py` → **41 passed**, and
+  `git diff HEAD -- tests/test_activity_timeline_detail_modal.py` is **empty**:
+  the suite was not edited, which is the strongest available evidence the move
+  changed nothing. The re-export is genuine identity, not a copy:
+  `helpers._node_pattern is graph_deeplink._node_pattern` → `True`, same for
+  `graph_deep_link`, and `inspect.getmodule()` reports the definition lives in
+  `ui.graph_deeplink`. The `__all__`-based re-export is the mechanism that keeps
+  both flake8 and pylint clean (`# noqa: F401` left pylint at W0611).
+- **Deep links verified on real ids.** Label-scoped for non-Person
+  (`MATCH (n:PullRequest {id: …})`), mapping-anchored for Person
+  (`(i_n:IdentityMapping {id: 'github::IdentityMapping::abc'})-[:MAPS_TO]-(n:Person)`),
+  and `ValueError` on a malformed id — which is what makes the well-formedness
+  guard at the call site necessary rather than defensive padding.
+- **URL plumbing.** `grep -cE "^\s+url: [A-Za-z_]+\.url,?$"` → **18** (all
+  blocks); `_build_artifact` maps a missing property to `None`, never the string
+  `"None"`, and a test pins that.
+- **Icons render correctly on a real pair** (`herosjourney/leon1418`): **34
+  external-link icons and 34 graph icons** for 34 artifacts, no icon outside an
+  anchor, both `title`s present, and walking the component tree confirms every
+  anchor carries `target="_blank"`, `rel="noopener noreferrer"` and the right
+  `href` — the graph one a label-scoped `/app/graph?cypher=` URL.
+- **Non-vacuity proven by the reviewer.** Forcing
+  `if url:` → `if True:` in `_artifact_links` makes
+  `test_artifact_without_url_renders_only_graph_icon` **FAIL**; source restored
+  and 47 passed again.
+- **Gates:** 273 passed (eight-suite run incl. the timeline suite); mypy 349 files
+  clean; pylint 10.00/10; bandit High: 0; `collaboration_score.cypher`
+  byte-identical vs HEAD.
+
+**Documented deviation, accepted on merit.** The plan said the graph icon renders
+unconditionally ("every artifact has a `wba_id`"). But `graph_deep_link_for_node`
+deliberately raises `ValueError` on a malformed id — the timeline suite pins that
+as intended behaviour — and several UI tests use short fake ids like `"p1"`. The
+executor added `_is_well_formed_wba_id` and gated the graph icon on it, which
+preserves the intent (every real query artifact has a well-formed id, so it always
+renders in practice) while ensuring one malformed artifact cannot blank the modal
+or raise inside a callback. The right call, and the guard is documented at its
+definition with the reason.
 
 ---
 

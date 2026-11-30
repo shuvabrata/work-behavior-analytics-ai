@@ -637,6 +637,136 @@ def test_toggle_callback_raises_on_falsy_clicks(toggle_callback):
 
 
 # ---------------------------------------------------------------------------
+# 3c: per-artifact icons — external URL and graph deep link
+# ---------------------------------------------------------------------------
+
+def _anchors(component: Any) -> list[Any]:
+    from dash import html as _html
+
+    return [c for c in _iter(component) if isinstance(c, _html.A)]
+
+
+def _artifact_row(component: Any, label: str) -> Any:
+    """The flex Div holding one artifact line (identified by its label span)."""
+    for c in _iter(component):
+        children = getattr(c, "children", None)
+        if not isinstance(children, list):
+            continue
+        span = next(
+            (
+                ch
+                for ch in children
+                if ch.__class__.__name__ == "Span"
+                and isinstance(getattr(ch, "children", None), str)
+                and ch.children == label
+            ),
+            None,
+        )
+        if span is not None:
+            return c
+    return None
+
+
+def _render_one_artifact(artifact: dict[str, Any]):
+    from urllib.parse import unquote
+
+    layer = _layer("file_layer", evidence_count=1, sub_score=3.0, artifacts=[artifact])
+    return build_explain_content(_response([layer], total_weight=3.0), prefix="collab")
+
+
+_ART_WITH_URL = {
+    "kind": "File",
+    "wba_id": "github::File::src/a.py",
+    "label": "src/a.py",
+    "url": "https://github.com/org/repo/blob/main/src/a.py",
+    "roles": None,
+}
+_ART_WITHOUT_URL = {
+    "kind": "Sprint",
+    "wba_id": "jira::Sprint::1",
+    "label": "Sprint 1",
+    "url": None,
+    "roles": None,
+}
+
+
+def test_artifact_with_url_renders_both_icons() -> None:
+    div = _render_one_artifact(_ART_WITH_URL)
+    row = _artifact_row(div, "src/a.py")
+    anchors = _anchors(row)
+    assert len(anchors) == 2
+    hrefs = {a.href for a in anchors}
+    assert "https://github.com/org/repo/blob/main/src/a.py" in hrefs
+    titles = {a.title for a in anchors}
+    assert titles == {"Open in source", "Open in Graph"}
+
+
+def test_artifact_without_url_renders_only_graph_icon() -> None:
+    """The external-link icon is conditional, never a dead placeholder."""
+    div = _render_one_artifact(_ART_WITHOUT_URL)
+    row = _artifact_row(div, "Sprint 1")
+    anchors = _anchors(row)
+    assert len(anchors) == 1
+    assert anchors[0].title == "Open in Graph"
+
+
+def test_artifact_label_is_not_an_anchor() -> None:
+    """The label text stays plain, unclickable text — only the icons are links."""
+    div = _render_one_artifact(_ART_WITH_URL)
+    row = _artifact_row(div, "src/a.py")
+    from dash import html as _html
+
+    label_spans = [
+        c for c in _iter(row)
+        if isinstance(c, _html.Span) and isinstance(c.children, str)
+        and c.children == "src/a.py"
+    ]
+    assert label_spans, "the label span must be present"
+    assert not isinstance(label_spans[0], _html.A)
+    assert not getattr(label_spans[0], "href", None)
+
+
+def test_artifact_icons_open_in_a_new_tab() -> None:
+    """Both icons must carry target=_blank, or navigation destroys the page state."""
+    div = _render_one_artifact(_ART_WITH_URL)
+    for anchor in _anchors(_artifact_row(div, "src/a.py")):
+        assert anchor.target == "_blank"
+        assert anchor.rel == "noopener noreferrer"
+
+
+def test_graph_icon_cypher_is_label_scoped_for_non_person() -> None:
+    from urllib.parse import parse_qs, unquote
+
+    div = _render_one_artifact(_ART_WITH_URL)
+    graph_anchor = next(
+        a for a in _anchors(_artifact_row(div, "src/a.py"))
+        if a.title == "Open in Graph"
+    )
+    assert graph_anchor.href.startswith("/app/graph?cypher=")
+    cypher = unquote(graph_anchor.href.split("cypher=", 1)[1])
+    assert "MATCH (n:File {id: 'github::File::src/a.py'})" in cypher
+    assert "OPTIONAL MATCH (n)-[r]-(m) RETURN n, r, m LIMIT 50" in cypher
+    assert parse_qs(graph_anchor.href.split("?", 1)[1])["cypher"] == [cypher]
+
+
+def test_graph_icon_cypher_is_mapping_anchored_for_person() -> None:
+    from urllib.parse import unquote
+
+    artifact = {
+        "kind": "PullRequest",
+        "wba_id": "confluence::Person::557058:abc",
+        "label": "A Person",
+        "url": None,
+        "roles": None,
+    }
+    div = _render_one_artifact(artifact)
+    graph_anchor = _anchors(_artifact_row(div, "A Person"))[0]
+    cypher = unquote(graph_anchor.href.split("cypher=", 1)[1])
+    assert "confluence::IdentityMapping::557058:abc" in cypher
+    assert "-[:MAPS_TO]-(n:Person)" in cypher
+
+
+# ---------------------------------------------------------------------------
 # explain_query_params (3e)
 # ---------------------------------------------------------------------------
 

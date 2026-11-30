@@ -44,10 +44,13 @@ def _build_artifact(raw: Mapping[str, Any]) -> ExplainArtifact:
             ExplainRole(person=str(role["person"]), role=str(role["role"]))
             for role in roles_raw
         ]
+    url_raw = raw.get("url")
+    url: str | None = None if url_raw is None else str(url_raw)
     return ExplainArtifact(
         kind=str(raw["kind"]),
         wba_id=str(raw["wba_id"]),
         label=str(raw["label"]),
+        url=url,
         roles=roles,
     )
 

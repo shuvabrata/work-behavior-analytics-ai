@@ -48,6 +48,7 @@ RETURN p1, p2, 'reporter_assignee' AS layer,
          kind: 'Issue',
          wba_id: work.id,
          label: coalesce(work._display_name, work.id),
+         url: work.url,
          roles: [{person: reporter.id, role: 'reporter'},
                  {person: assignee.id, role: 'assignee'}]
        })[0..$artifact_limit] AS artifacts,
@@ -74,6 +75,7 @@ RETURN p1, p2, 'pr_reviews' AS layer,
          kind: 'PullRequest',
          wba_id: pr.id,
          label: coalesce(pr._display_name, pr.id),
+         url: pr.url,
          roles: [{person: reviewer.id, role: 'reviewer'},
                  {person: author.id, role: 'author'}]
        })[0..$artifact_limit] AS artifacts,
@@ -99,7 +101,8 @@ RETURN p1, p2, 'shared_file_commits' AS layer,
        collect(DISTINCT {
          kind: 'File',
          wba_id: f.id,
-         label: coalesce(f._display_name, f.id)
+         label: coalesce(f._display_name, f.id),
+         url: f.url
        })[0..$artifact_limit] AS artifacts,
        count(DISTINCT f) AS artifacts_total
 
@@ -121,7 +124,8 @@ RETURN p1, p2, 'sprint_coworkers' AS layer,
        collect(DISTINCT {
          kind: 'Sprint',
          wba_id: s.id,
-         label: coalesce(s._display_name, s.id)
+         label: coalesce(s._display_name, s.id),
+         url: s.url
        })[0..$artifact_limit] AS artifacts,
        count(DISTINCT s) AS artifacts_total
 
@@ -145,6 +149,7 @@ RETURN p1, p2, 'explicit_review_requests' AS layer,
          kind: 'PullRequest',
          wba_id: pr.id,
          label: coalesce(pr._display_name, pr.id),
+         url: pr.url,
          roles: [{person: reviewer.id, role: 'reviewer'},
                  {person: author.id, role: 'author'}]
        })[0..$artifact_limit] AS artifacts,
@@ -168,7 +173,8 @@ RETURN p1, p2, 'epic_overlap' AS layer,
        collect(DISTINCT {
          kind: 'Epic',
          wba_id: e.id,
-         label: coalesce(e._display_name, e.id)
+         label: coalesce(e._display_name, e.id),
+         url: e.url
        })[0..$artifact_limit] AS artifacts,
        count(DISTINCT e) AS artifacts_total
 
@@ -190,7 +196,8 @@ RETURN p1, p2, 'confluence_co_authorship' AS layer,
        collect(DISTINCT {
          kind: CASE WHEN doc:Page THEN 'Page' ELSE 'Blogpost' END,
          wba_id: doc.id,
-         label: coalesce(doc._display_name, doc.id)
+         label: coalesce(doc._display_name, doc.id),
+         url: doc.url
        })[0..$artifact_limit] AS artifacts,
        count(DISTINCT doc) AS artifacts_total
 
@@ -216,6 +223,7 @@ RETURN p1, p2, 'confluence_comment_engagement' AS layer,
          kind: CASE WHEN doc:Page THEN 'Page' ELSE 'Blogpost' END,
          wba_id: doc.id,
          label: coalesce(doc._display_name, doc.id),
+         url: doc.url,
          roles: [{person: commenter.id, role: 'commenter'},
                  {person: author.id, role: 'author'}]
        })[0..$artifact_limit] AS artifacts,
@@ -239,7 +247,8 @@ RETURN p1, p2, 'confluence_co_commenters' AS layer,
        collect(DISTINCT {
          kind: CASE WHEN doc:Page THEN 'Page' ELSE 'Blogpost' END,
          wba_id: doc.id,
-         label: coalesce(doc._display_name, doc.id)
+         label: coalesce(doc._display_name, doc.id),
+         url: doc.url
        })[0..$artifact_limit] AS artifacts,
        count(DISTINCT doc) AS artifacts_total
 
@@ -265,6 +274,7 @@ RETURN p1, p2, 'confluence_mentions' AS layer,
          kind: CASE WHEN doc:Page THEN 'Page' ELSE 'Blogpost' END,
          wba_id: doc.id,
          label: coalesce(doc._display_name, doc.id),
+         url: doc.url,
          roles: [{person: author.id, role: 'author'},
                  {person: mentioned.id, role: 'mentioned'}]
        })[0..$artifact_limit] AS artifacts,
@@ -291,6 +301,7 @@ RETURN p1, p2, 'github_pr_comment_engagement' AS layer,
          kind: 'PullRequest',
          wba_id: pr.id,
          label: coalesce(pr._display_name, pr.id),
+         url: pr.url,
          roles: [{person: commenter.id, role: 'commenter'},
                  {person: author.id, role: 'author'}]
        })[0..$artifact_limit] AS artifacts,
@@ -313,7 +324,8 @@ RETURN p1, p2, 'github_pr_co_commenters' AS layer,
        collect(DISTINCT {
          kind: 'PullRequest',
          wba_id: pr.id,
-         label: coalesce(pr._display_name, pr.id)
+         label: coalesce(pr._display_name, pr.id),
+         url: pr.url
        })[0..$artifact_limit] AS artifacts,
        count(DISTINCT pr) AS artifacts_total
 
@@ -339,6 +351,7 @@ RETURN p1, p2, 'github_issue_comment_engagement' AS layer,
          kind: 'Issue',
          wba_id: issue.id,
          label: coalesce(issue._display_name, issue.id),
+         url: issue.url,
          roles: [{person: commenter.id, role: 'commenter'},
                  {person: author.id, role: 'author'}]
        })[0..$artifact_limit] AS artifacts,
@@ -362,7 +375,8 @@ RETURN p1, p2, 'github_issue_co_commenters' AS layer,
        collect(DISTINCT {
          kind: 'Issue',
          wba_id: issue.id,
-         label: coalesce(issue._display_name, issue.id)
+         label: coalesce(issue._display_name, issue.id),
+         url: issue.url
        })[0..$artifact_limit] AS artifacts,
        count(DISTINCT issue) AS artifacts_total
 
@@ -388,6 +402,7 @@ RETURN p1, p2, 'jira_issue_comment_engagement' AS layer,
          kind: 'Issue',
          wba_id: issue.id,
          label: coalesce(issue._display_name, issue.id),
+         url: issue.url,
          roles: [{person: commenter.id, role: 'commenter'},
                  {person: author.id, role: 'author'}]
        })[0..$artifact_limit] AS artifacts,
@@ -411,7 +426,8 @@ RETURN p1, p2, 'jira_issue_co_commenters' AS layer,
        collect(DISTINCT {
          kind: 'Issue',
          wba_id: issue.id,
-         label: coalesce(issue._display_name, issue.id)
+         label: coalesce(issue._display_name, issue.id),
+         url: issue.url
        })[0..$artifact_limit] AS artifacts,
        count(DISTINCT issue) AS artifacts_total
 
@@ -438,6 +454,7 @@ RETURN p1, p2, 'jira_epic_initiative_comment_engagement' AS layer,
          kind: CASE WHEN entity:Epic THEN 'Epic' ELSE 'Initiative' END,
          wba_id: entity.id,
          label: coalesce(entity._display_name, entity.id),
+         url: entity.url,
          roles: [{person: commenter.id, role: 'commenter'},
                  {person: author.id, role: 'author'}]
        })[0..$artifact_limit] AS artifacts,
@@ -462,6 +479,7 @@ RETURN p1, p2, 'jira_epic_initiative_co_commenters' AS layer,
        collect(DISTINCT {
          kind: CASE WHEN entity:Epic THEN 'Epic' ELSE 'Initiative' END,
          wba_id: entity.id,
-         label: coalesce(entity._display_name, entity.id)
+         label: coalesce(entity._display_name, entity.id),
+         url: entity.url
        })[0..$artifact_limit] AS artifacts,
        count(DISTINCT entity) AS artifacts_total

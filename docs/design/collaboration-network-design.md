@@ -210,6 +210,15 @@ score(A, B) = Σ over enabled layers L of  layer_evidence(A, B, L) × weight(L)
 where `layer_evidence` is either a raw co-occurrence count or its log-damped
 form, and the sum runs only over layers the caller enabled.
 
+**The reconciliation invariant.** For any pair, the sum of the enabled layers'
+`sub_score` equals the `total_collaboration_score` the scoring query returns for
+that pair under the same definitional configuration. This is a property of the
+score itself, not of any one surface: the explain endpoint
+([§5.3](#53-the-explain-response)) is what publishes it, but it holds because
+both queries derive a layer's contribution from the same count expression and the
+same damping. An explanation that did not reconcile would be a plausible-looking
+second opinion rather than the derivation of the number on screen.
+
 Around that sum sit four global gates, each answering a different question:
 
 | Gate | Question it answers |
@@ -260,6 +269,22 @@ value differs.
 Each returned pair carries both people's full property maps, so the graph
 layer can attach names and any other attributes to nodes without a second
 round-trip to Neo4j.
+
+**The explain query is a second shape: one stage, not two.** The scoring query's
+two-stage structure exists to pick *which* pairs survive. The explain query
+([§5.3](#53-the-explain-response)) explains one pair that has already been
+selected, so it has **no outer stage** — it is the 18 blocks alone, and each
+block returns its own row for the requested pair. The pair restriction is
+therefore pushed **into each block's `MATCH`**, applied to that block's own two
+person variables, rather than left to a post-traversal `WHERE`. This is a
+deliberate divergence and it is what makes the query fast: the traversal expands
+only the two requested people's activity instead of every pair in the graph
+before filtering down to one. Adding the predicate after the traversal — as the
+scoring query can afford to, because its outer stage is where filtering belongs —
+expands the whole graph first, which makes a single-pair lookup cost more than the
+full network build (seconds against the tens of milliseconds the block-level
+predicate takes). The blocks keep the post-canonicalisation orientation predicate
+as well, so the orientation contract reads the same as in the scoring query.
 
 ---
 
@@ -367,16 +392,17 @@ For a plain "what does the query return?" view, use the tuning CLI.
 
 ## 5. HTTP API surface
 
-Two GET endpoints, siblings under the graph API:
+Three GET endpoints, siblings under the graph API:
 
 | Endpoint | Returns |
 |---|---|
 | `GET /api/v1/graph/collaboration-network` | The org-wide community network |
 | `GET /api/v1/graph/collaboration-network/ego` | One person's star of collaborators |
+| `GET /api/v1/graph/collaboration-network/explain` | The per-layer derivation of one pair's weight |
 
-Both accept the same layer/weight/window/gate configuration, expressed as flat
-query parameters: a comma-separated `layers` list, one `w_<layer>` per layer, and
-named parameters for the window, minimum score, bot exclusion and suffix
+The first two accept the same layer/weight/window/gate configuration, expressed as
+flat query parameters: a comma-separated `layers` list, one `w_<layer>` per layer,
+and named parameters for the window, minimum score, bot exclusion and suffix
 exclusions. The org endpoint additionally accepts the topology knobs (per-node
 edge cap, minimum-connection guarantee, community spacing); the ego endpoint
 additionally accepts the required focus person and the collaborator cap.
@@ -385,10 +411,11 @@ The asymmetry is intentional. A star has no communities, so community spacing is
 meaningless there; the ego endpoint therefore does not accept those parameters at
 all, rather than accepting and ignoring them.
 
-These endpoints are a **peer surface, not the pages' backend** — the UI calls the
-service in process and never issues an HTTP request. See
-[§6.7](#67-the-pages-call-the-service-not-the-api). They exist for callers outside
-this application, and they are the surface the integration tests exercise.
+These endpoints are a **peer surface, not the pages' backend** — the UI reaches
+the collaboration network over HTTP through `ui/api_client.py`, the same transport
+the pages use for this API; see [§6.7](#67-the-pages-call-the-api-not-the-service).
+They exist for callers outside this application, and they are the surface the
+integration tests exercise.
 
 ### 5.1 Response shape
 
@@ -426,9 +453,12 @@ Errors are mapped to status codes by *meaning*, not by exception type:
 Distinguishing 404 from 500 matters operationally: "your window is too narrow"
 should not page anyone, and "Neo4j is down" should.
 
-This taxonomy is **not on the path a user's browser takes** — the pages validate
-through the same configuration model and handle failures themselves. It is real,
-tested and worth keeping correct; a bug in it is simply invisible in the UI.
+This taxonomy is on the path a user's browser takes: the pages call these
+endpoints, and `translate_api_error` in `src/ui/collaboration_params.py` maps the
+API's status codes back to the domain exceptions the pages already handle — a 404
+carrying `"No collaboration data"` to an empty result, a 400 to a configuration
+error. It is real, tested and worth keeping correct; a wrong mapping shows up as
+the wrong banner.
 
 Two exception types carry that distinction: `CollaborationDataUnavailable` for an
 empty result and `ValueError` for an invalid configuration. Routes map the type
@@ -437,6 +467,41 @@ to a status and must never infer it from the message text.
 pages treat `ValueError` as the settings case, so a subclass would be silently
 misreported. The pages mirror the split, rendering an empty result as a warning
 and a bad setting as an error.
+
+### 5.3 The explain response
+
+`GET /api/v1/graph/collaboration-network/explain` takes the pair (`person_a`,
+`person_b`), the same definitional configuration the other two endpoints take,
+and an `artifact_limit` capping each layer's inlined evidence. It returns one
+self-contained response (`CollaborationExplainResponse`), so the deep dive is
+client-side and no second round-trip is needed:
+
+- **`person_a` / `person_b`** — the canonical orientation the query returned, not
+  the caller's argument order. The pair predicate is orientation-agnostic, so a
+  caller may pass the two ids in either order.
+- **`total_weight`** — the sum of `sub_score` over the enabled layers, equal to
+  the scoring query's `total_collaboration_score` for the same pair (the
+  reconciliation invariant, [§3](#3-the-collaboration-score)).
+- **`layers`** — one entry per layer in `LAYER_ORDER`, always all 18, including
+  zero-count and disabled ones. Each carries `key`, `label`, `enabled`, `weight`,
+  `damping`, `unit`, `evidence_count`, `raw_score`, `sub_score`, `artifacts[]`,
+  `artifacts_total` and `truncated`. `enabled` is what distinguishes a layer that
+  is switched off from one that has no evidence.
+- **`gates`** — the applied window and suffix exclusions, plus the reported-only
+  gates and the derived `pair_meets_min_score` and per-person bot flags.
+- **`config`** — the applied configuration echoed back.
+
+**Definitional gates versus output-only gates.** The gates split into two
+families. The **window**, the **layer enablement**, the **weights** and the
+**file-suffix exclusion** sit inside the scoring query's blocks, so they define
+what a pair is *worth* — they are bound to Cypher by the explain query too, and a
+different value changes `total_weight`. `min_pair_score`, `exclude_bots` and
+`focus_id` are **accepted and reported but never bound**: they belong to the
+scoring query's outer pair-selection stage, which decides *which pairs appear*
+rather than what a pair is worth. The explain endpoint declares `min_pair_score`
+and `exclude_bots` so the caller's values reach the `gates` block, and the service
+strips them from the Cypher parameters (`OUTPUT_ONLY_GATES`). It does not accept
+`focus_id`, the org-topology knobs or `max_collaborators` at all.
 
 ---
 
@@ -471,7 +536,7 @@ sequenceDiagram
     participant U as User
     participant C as Analytics card
     participant P as Collaboration page
-    participant S as Service layer
+    participant A as API
     participant N as Neo4j
 
     U->>C: adjust layers, weights, window, gates
@@ -480,10 +545,10 @@ sequenceDiagram
     U->>C: Open Visualization
     C->>P: navigate to page URL with config as query params
     P->>P: parse query string into the same config model
-    P->>S: call the service with the parsed config
-    S->>N: run the scoring query with bound parameters
-    N-->>S: person-pair rows
-    S-->>P: elements + stats + config echo
+    P->>A: GET /api/v1/graph/collaboration-network[/ego]
+    A->>N: run the scoring query with bound parameters
+    N-->>A: person-pair rows
+    A-->>P: elements + stats + config echo
     P-->>U: render graph, stats banner
 ```
 
@@ -624,7 +689,7 @@ Rather than assembling the string by hand, use the builder, which encodes
 correctly for every id:
 
 ```python
-from app.common.person_network_url import build_person_network_url
+from domain.person_network_url import build_person_network_url
 
 build_person_network_url("github::Person::alice", max_collaborators=50,
                          extra_params={"lookback_days": 30})
@@ -653,30 +718,31 @@ The two views differ in what "nothing to show" means:
   the URL's settings before a person is chosen and can report a malformed deep
   link while still showing the picker prompt.
 
-### 6.7 The pages call the service, not the API
+### 6.7 The pages call the API, not the service
 
-Dashboard and API run in the **same Python process** — the Dash app is mounted
-onto the FastAPI application rather than deployed beside it. The collaboration
-pages therefore import the service functions and call them directly, in process,
-with no HTTP request. The repo contains several ways of reaching the backend, so
-the choice is worth reading off the code rather than assuming:
+The collaboration pages fetch the network over HTTP, through the single client in
+`src/ui/api_client.py`, against the endpoints in [§5](#5-http-api-surface). The
+org page calls `/api/v1/graph/collaboration-network` and the ego page calls the
+`/ego` sibling with the focus person. The repo contains several ways of reaching
+the backend, so the choice is worth reading off the code rather than assuming:
 
 | Consumer | How it reaches the backend |
 |---|---|
-| Collaboration pages (org + ego) | Direct in-process call to the service function |
+| Collaboration pages (org + ego) | `api_client.get_json` over HTTP to `API_BASE_URL` |
 | Search page | `requests` over HTTP to `API_BASE_URL` |
 | Analytics gallery | Neither — it builds a URL for the browser and makes no backend call |
 | External clients, scripts, `curl` | The `/api/v1/graph/collaboration-network*` endpoints |
 
-The endpoints' URL-shaped parameter passing is a consequence of being a REST
-resource, not the mechanism behind the UI's configuration-by-URL model — that
-rests on the Dash *page* routes being deep-linkable, as [§6.2](#62-the-url-is-the-configuration-transport)
-describes. In-process callers also get the applied configuration object back
-directly, so neither surface depends on the other for it.
+The endpoints' URL-shaped parameter passing therefore *is* the mechanism behind
+the UI's configuration-by-URL model, as
+[§6.2](#62-the-url-is-the-configuration-transport) describes. `src/ui/collaboration_params.py`
+is the single source of truth that serialises a `CollaborationNetworkConfig` into
+the flat query parameters those calls take, so the page and the endpoint cannot
+disagree about a setting's name.
 
 ### 6.8 The service behind both surfaces
 
-`CollaborationNetworkConfig` (`src/api/analytics/collaboration/config.py`) is the
+`CollaborationNetworkConfig` (`src/domain/collaboration/config.py`) is the
 one validation model all collaboration configuration flows through, and the
 module holds the tables it is defined against — so the Cypher, the API parameters
 and the UI are generated from one file rather than kept in sync by hand
@@ -690,14 +756,72 @@ exactly the case a user hits when they switch every layer off.
 The service functions are **synchronous**, because the work is blocking: a
 synchronous Neo4j call, then CPU-bound NetworkX and Louvain. The thread offload
 is therefore a property of the HTTP layer only — `async` route handlers dispatch
-to a worker thread with `asyncio.to_thread`. The in-process path of
-[§6.7](#67-the-pages-call-the-service-not-the-api) has no such protection and
-blocks the Dash thread for the duration, which is acceptable because the callback
-*is* the user's request and its loading overlay is the feedback.
+to a worker thread with `asyncio.to_thread`. The explain route adds no new
+blocking path: it offloads its single-query call the same way.
 
 There is **no caching**: every build re-runs the query and re-partitions the
 graph. Caching is the obvious next optimisation if this becomes a bottleneck, but
 it would introduce an invalidation problem the design currently avoids.
+
+### 6.9 Explaining an edge
+
+An edge carries a single number, and nothing on the page says why it is that
+number. The **Explain affordance** closes that gap: the edge panel's `weight`
+**value** is clickable, and opens a modal that renders the derivation of exactly
+that weight ([§5.3](#53-the-explain-response)).
+
+The affordance is the value cell itself, not a separate link below the table. It
+is produced by a per-key **value-cell registry** on `render_properties_table`
+(`src/ui/components/common.py`), consulted after the existing date / URL /
+monospace formatting branches: a registered key hands its cell to a decorator
+that returns real components, so the value cell can carry an interactive control
+without the renderer's `str()` ever touching it. A key with no entry keeps the
+plain stringify path exactly as before, so the graph page, the timeline and the
+node branches of both collaboration panels are unaffected. Registering a
+decorator is how a future rich value is added — passing a component as a bare
+value still renders as its `repr` text.
+
+The link id is **per-page prefixed** (`collab-explain-link` /
+`ego-explain-link`), matching the pages' other ids, and only the edge branch of
+the panel emits it — a node selection shows no weight link. The below-table link
+that a first version used was removed once the value cell became the affordance;
+two ways to open the same modal is worse than one.
+
+**The modal.** `src/ui/components/collaboration_explain.py` owns it, because both
+collaboration page packages need it and a module inside one page package cannot
+be imported by the other. Clicking the value opens the modal immediately: a
+clientside callback opens it the instant the link is clicked, and the server
+callback fills the body while a loading indicator is shown, so the click never
+looks inert during the round-trip. The server callback reads the pair from the
+selected edge and builds the request from the URL via
+`explain_query_params`; a response is cached in a `dcc.Store` keyed on **both**
+the pair and the applied configuration, so reopening the same edge is instant but
+a changed setting re-fetches rather than serving a stale, non-reconciling
+explanation.
+
+- **Two-level disclosure.** The summary is one row per *contributing* layer,
+  sorted by `sub_score` descending, each showing the label, the evidence count
+  with its unit, the weight and the resulting `sub_score`. Expanding a row reveals
+  that layer's artifacts. The review artefact limit caps each layer's list, and a
+  `truncated` layer's footer says `showing N of M` — or `showing N of M distinct`
+  when the layer's de-duplicated artifact count is below its evidence count (see
+  [§3](#3-the-collaboration-score)).
+- **Only contributing layers are shown.** A wall of zero-contribution rows buries
+  the handful that explain the weight, so layers whose `sub_score` is zero are
+  hidden. The information that something was hidden is preserved: a muted footer
+  names how many and why — *with no activity*, *zero weight* (enabled but
+  weighted `0`), or *disabled*. This is a display filter only; the endpoint still
+  returns all 18 layers.
+- **Type colour.** Each artifact kind carries its node colour: a layer row gets an
+  accent bar coloured by its **dominant** artifact kind (a polymorphic layer emits
+  two kinds in one row), and each artifact line gets a dot coloured by its own
+  kind. The colours come from the shared `graph.node.*` tokens through
+  `_ARTIFACT_KIND_COLORS`, so the modal, the graph and search are one colour
+  system ([§7](#7-visual-encodings)).
+- **Each artifact carries its source.** An artifact links to its own `url` when
+  the connector supplied one, and to the Graph page on that node, each opening in
+  a new tab so the page's state is preserved. `url` is present unevenly across
+  kinds, so the source icon renders only when it exists, never as a dead link.
 
 ---
 
@@ -730,6 +854,18 @@ full-spectrum colour map is available.
 The raw `weight` field remains the input to the client-side filters (weight
 threshold, edge-count limit) and to sorting; the normalisation is purely a
 display concern.
+
+**Artifact type carries its node colour in the explain modal too.** An artifact's
+`kind` (Issue, PullRequest, File, Sprint, Epic, Initiative, Page, Blogpost) is a
+node type, so the modal reuses the same `graph.node.*` tokens the graph and search
+consume rather than defining a palette of its own. Each layer row gets a 4px
+accent bar coloured by its dominant artifact kind, and each artifact line gets a
+10px dot coloured by that artifact's own kind
+([§6.9](#69-explaining-an-edge)). The colour rides on the bar and the dot, not on
+row fills or label text: the node fills are vivid and the shared
+`graph.node.label` token is white, so a fill would put white text on a saturated
+colour and fail contrast. Colour then carries the type and the text keeps the
+meaning, which also degrades gracefully for colour-blind readers.
 
 Two further encoding decisions are load-bearing:
 
@@ -811,14 +947,23 @@ wrong ([§1.1](#11-the-network-is-connector-agnostic)). The layer taxonomy is th
 contract, and it drives the query, the API parameters and the UI. Adding a layer
 means touching, in order:
 
-1. The **taxonomy** — layer key, human label, default weight.
+1. The **taxonomy** — layer key, human label, default weight, and its `damping`
+   (`raw` or `log`) and `unit` entries, all keyed by layer in
+   `src/domain/collaboration/config.py`.
 2. The **scoring query** — one new block following the three-rule contract
    (find the pair, canonicalise the order, return a weighted `sub_score`).
    Choose raw counting for direct person-to-person actions and log dampening
    for shared-artifact co-presence.
-3. The **API parameter surface** — a new weight parameter, so the layer is
-   configurable per request.
-4. The **UI** — the layer appears in the card's layer/weight table
+3. The **explain query** — the same block, reproducing the scoring block's
+   traversal and count expression, plus its artifact list with the `kind` and
+   `url` keys and, where the layer is directional, its `roles`. The two queries
+   must be edited together; the reconciliation invariant
+   ([§3](#3-the-collaboration-score)) is what fails if they drift.
+4. The **API parameter surface** — a new weight parameter on the routers, so the
+   layer is configurable per request. The `w_<layer>` literals on the routers are
+   not derived from `DEFAULT_LAYER_WEIGHTS`, so each must be added by hand
+   ([§9.2](#92-changing-a-default-or-a-bound)).
+5. The **UI** — the layer appears in the card's layer/weight table
    automatically, since the table is generated from the taxonomy.
 
 If the connector reuses an existing node label that another provider already
@@ -832,7 +977,7 @@ combination.
 
 ### 9.2 Changing a default or a bound
 
-Both live in `src/api/analytics/collaboration/config.py`, and the UI reads them
+Both live in `src/domain/collaboration/config.py`, and the UI reads them
 from there rather than restating them:
 
 - **Bounds** are the `ge` / `le` constraints on `CollaborationNetworkConfig`'s
@@ -898,17 +1043,21 @@ Worth knowing before proposing changes, because each was a considered choice:
 
 | Concern | Location |
 |---|---|
-| Configuration model, layer taxonomy, defaults, bounds | `src/api/analytics/collaboration/config.py` |
+| Configuration model, layer taxonomy, damping/unit tables, defaults, bounds | `src/domain/collaboration/config.py` |
 | Scoring query (the 18 layers) and its loader | `src/api/analytics/collaboration/queries/` |
+| Explain query (one pair, per-layer evidence) | `src/api/analytics/collaboration/queries/collaboration_explain.cypher` |
+| Explain assembly: damping arithmetic, reconciliation, `OUTPUT_ONLY_GATES` | `src/api/analytics/collaboration/explain.py` |
 | Org pipeline: graph, Louvain, hubs, positions, elements | `src/api/analytics/collaboration/algorithm.py` |
 | Ego pipeline: star, radial layout, elements | `src/api/analytics/collaboration/ego.py` |
 | Per-person deep-link URL contract (build + parse) | `src/domain/person_network_url.py` |
+| Graph-page deep-link URLs (node and pair) | `src/ui/graph_deeplink.py` |
 | Tuning CLI, validation suite | `src/api/analytics/collaboration/tune.py`, `tests/z_collab_validation/` |
 | Analytics registry (gallery metadata) | `src/api/analytics/registry.py` |
 | Endpoints, service functions, response models | `src/api/api/graph/v1/{router,service,model}.py` |
 | Analytics gallery and its cards | `src/ui/pages/analytics.py` |
 | Org page package | `src/ui/pages/collaboration_network/` |
 | Ego page package | `src/ui/pages/collaboration_network_ego/` |
+| Explain modal (shared by both collaboration pages) | `src/ui/components/collaboration_explain.py` |
 | Community palette and Cytoscape selectors | `src/ui/graph_styles.py` |
 | Node base dimensions and dynamic sizing | `src/domain/node_size.py` |
 

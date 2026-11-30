@@ -14,6 +14,9 @@ QUERIES_DIR = Path(__file__).parent / "queries"
 COLLABORATION_SCORE_QUERY = "collaboration_score.cypher"
 """Filename of the canonical collaboration scoring query."""
 
+COLLABORATION_EXPLAIN_QUERY = "collaboration_explain.cypher"
+"""Filename of the single-pair collaboration explain query."""
+
 
 def load_query(name: str) -> str:
     """Return the text of a Cypher file in this package's ``queries`` directory.
@@ -40,3 +43,13 @@ def load_collaboration_score_query() -> str:
     the two views can never disagree about which query defines a collaboration.
     """
     return load_query(COLLABORATION_SCORE_QUERY)
+
+
+def load_collaboration_explain_query() -> str:
+    """Return the single-pair collaboration explain query.
+
+    Unlike the scoring query, this one takes a ``person_a``/``person_b`` pair and
+    returns, per layer, the raw evidence count and the de-duplicated artifacts,
+    so a single edge's weight can be traced back to the signals that produced it.
+    """
+    return load_query(COLLABORATION_EXPLAIN_QUERY)

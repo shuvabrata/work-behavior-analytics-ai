@@ -7,7 +7,9 @@ from domain.collaboration.config import (
     DEFAULT_COMMUNITY_GAP_X,
     DEFAULT_COMMUNITY_GAP_Y,
     DEFAULT_LAYER_WEIGHTS,
+    LAYER_DAMPING,
     LAYER_ORDER,
+    LAYER_UNITS,
 )
 
 
@@ -253,3 +255,13 @@ def test_existing_layers_unchanged():
     assert config.weights["confluence_comment_engagement"] == 2.0
     assert config.weights["pr_reviews"] == 3.0
     assert config.weights["reporter_assignee"] == 2.0
+
+
+def test_layer_damping_covers_every_layer_exactly():
+    """LAYER_DAMPING keys match LAYER_ORDER with no missing or extra keys."""
+    assert set(LAYER_DAMPING) == set(LAYER_ORDER)
+
+
+def test_layer_units_covers_every_layer_exactly():
+    """LAYER_UNITS keys match LAYER_ORDER with no missing or extra keys."""
+    assert set(LAYER_UNITS) == set(LAYER_ORDER)

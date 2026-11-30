@@ -33,6 +33,36 @@ from ..layout import (
 # Server-side callback — load collaboration network data into the store
 # ---------------------------------------------------------------------------
 
+def _org_query_dict(params: dict[str, list[str]]) -> dict[str, Any]:
+    """Build the query-value mapping the org page feeds to the config model."""
+    return {
+        "layers":                     params.get("layers"),
+        "lookback_days":              params.get("lookback_days",              [None])[0],
+        "min_pair_score":             params.get("min_pair_score",             [None])[0],
+        "top_n_edges_per_node":       params.get("top_n_edges_per_node",       [None])[0],
+        "community_gap_x":            params.get("community_gap_x",            [None])[0],
+        "community_gap_y":            params.get("community_gap_y",            [None])[0],
+        "ensure_min_connection":      params.get("ensure_min_connection",      [None])[0],
+        "exclude_bots":               params.get("exclude_bots",               [None])[0],
+        "exclude_suffixes":           params.get("exclude_suffixes",           [None])[0],
+        **{
+            f"w_{layer}": params.get(f"w_{layer}", [None])[0]
+            for layer in LAYER_ORDER
+        },
+    }
+
+
+def _org_config_from_search(search: str | None) -> CollaborationNetworkConfig:
+    """Parse the org page's ``url.search`` into a config, raising on a bad one.
+
+    The adapter ``register_explain_modal_callbacks`` expects: it takes the raw
+    ``url.search`` and raises ``ValueError`` (from ``from_query_values``) rather
+    than returning a ``(config, problems)`` pair.
+    """
+    params = parse_qs((search or "").lstrip("?"), keep_blank_values=True)
+    return CollaborationNetworkConfig.from_query_values(_org_query_dict(params))
+
+
 @callback(
     [Output("collab-elements-store",       "data"),
      Output("collab-cytoscape",            "layout"),
@@ -72,22 +102,7 @@ def load_collaboration_network(
     }
 
     try:
-        query_dict = {
-            "layers":                     params.get("layers"),
-            "lookback_days":              params.get("lookback_days",              [None])[0],
-            "min_pair_score":             params.get("min_pair_score",             [None])[0],
-            "top_n_edges_per_node":       params.get("top_n_edges_per_node",       [None])[0],
-            "community_gap_x":            params.get("community_gap_x",            [None])[0],
-            "community_gap_y":            params.get("community_gap_y",            [None])[0],
-            "ensure_min_connection":      params.get("ensure_min_connection",      [None])[0],
-            "exclude_bots":               params.get("exclude_bots",               [None])[0],
-            "exclude_suffixes":           params.get("exclude_suffixes",           [None])[0],
-            **{
-                f"w_{layer}": params.get(f"w_{layer}", [None])[0]
-                for layer in LAYER_ORDER
-            },
-        }
-        config = CollaborationNetworkConfig.from_query_values(query_dict)
+        config = CollaborationNetworkConfig.from_query_values(_org_query_dict(params))
 
         try:
             data = api_client.get_json(

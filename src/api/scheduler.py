@@ -58,7 +58,10 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.api.commands.v1.models import CreateCommandRequest
-from api.api.commands.v1.service import create_and_publish_command
+from api.api.commands.v1.service import (
+    ScanAlreadyInFlightError,
+    create_and_publish_command,
+)
 from api.db.models.command_status import CommandStatus
 from api.db.models.connector import Connector
 from api.db.models.scheduler_lease import SchedulerLease
@@ -175,6 +178,14 @@ async def scheduler_loop(instance_id: str, tick_minutes: int) -> None:
                             parameters=None,
                         )
                         await create_and_publish_command(request, db)
+                    except ScanAlreadyInFlightError:
+                        # A scan is already running for this connector — skip it
+                        # this tick.  The anchor is ``created_at``-based, so the
+                        # connector is retried on the next tick once it finishes.
+                        logger.info(
+                            f"Scheduler skipping scan — already in flight "
+                            f"connector_type={connector_type} target={producer}"
+                        )
                     except Exception as exc:  # pylint: disable=broad-except
                         logger.error(
                             f"Scheduler failed to fire scan connector_type={connector_type} target={producer}: {exc}",

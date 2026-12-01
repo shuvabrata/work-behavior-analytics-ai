@@ -179,6 +179,8 @@ class TestCreateAndPublishCommand:
             command_type="scan",
             target="*",
         )
+        # The in-flight check runs a SELECT; return "no in-flight row".
+        mock_db.execute.return_value.scalar_one_or_none = MagicMock(return_value=None)
         with patch(
             "api.api.commands.v1.service.CommandPublisher",
             autospec=True,
@@ -207,6 +209,8 @@ class TestCreateAndPublishCommand:
             obj.command_id = command_id
 
         mock_db.add.side_effect = _add_side_effect
+        # The in-flight check runs a SELECT; return "no in-flight row".
+        mock_db.execute.return_value.scalar_one_or_none = MagicMock(return_value=None)
 
         with patch(
             "api.api.commands.v1.service.CommandPublisher",
@@ -228,6 +232,8 @@ class TestCreateAndPublishCommand:
             command_type="scan",
             target="github-producer",
         )
+        # The in-flight check runs a SELECT; return "no in-flight row".
+        mock_db.execute.return_value.scalar_one_or_none = MagicMock(return_value=None)
 
         with patch(
             "api.api.commands.v1.service.CommandPublisher",
@@ -242,6 +248,68 @@ class TestCreateAndPublishCommand:
 
         assert cmd.status == "failed"
         assert cmd.error_message == "Failed to publish to RabbitMQ"
+
+    @pytest.mark.unit
+    async def test_second_scan_rejected_while_in_flight(self, mock_db: AsyncMock) -> None:
+        """A second scan for the same target is rejected while one is in flight."""
+        request = CreateCommandRequest(
+            command_type="scan",
+            target="github-producer",
+        )
+        in_flight = _make_cmd(status="running")
+        mock_db.execute.return_value.scalar_one_or_none = MagicMock(return_value=in_flight)
+
+        with pytest.raises(service.ScanAlreadyInFlightError):
+            await service.create_and_publish_command(request, mock_db)
+
+        mock_db.add.assert_not_called()
+
+    @pytest.mark.unit
+    async def test_cancel_not_blocked_by_in_flight_scan(self, mock_db: AsyncMock) -> None:
+        """A cancel command is not rejected even when a scan is in flight."""
+        request = CreateCommandRequest(
+            command_type="cancel",
+            target="github-producer",
+            parameters={"cancel_command_id": str(uuid.uuid4())},
+        )
+        # An in-flight scan exists, but the check must not run for a cancel.
+        mock_db.execute.return_value.scalar_one_or_none = MagicMock(return_value=_make_cmd(status="running"))
+
+        with patch(
+            "api.api.commands.v1.service.CommandPublisher",
+            autospec=True,
+        ) as mock_pub_cls:
+            mock_pub = AsyncMock()
+            mock_pub.__aenter__.return_value = mock_pub
+            mock_pub_cls.return_value = mock_pub
+
+            cmd = await service.create_and_publish_command(request, mock_db)
+
+        assert cmd.status == "accepted"
+        mock_db.add.assert_called_once()
+
+    @pytest.mark.unit
+    async def test_test_command_not_blocked_by_in_flight_scan(self, mock_db: AsyncMock) -> None:
+        """A test command is not rejected even when a scan is in flight."""
+        request = CreateCommandRequest(
+            command_type="test",
+            target="github-producer",
+            parameters={"item_id": 1},
+        )
+        mock_db.execute.return_value.scalar_one_or_none = MagicMock(return_value=_make_cmd(status="running"))
+
+        with patch(
+            "api.api.commands.v1.service.CommandPublisher",
+            autospec=True,
+        ) as mock_pub_cls:
+            mock_pub = AsyncMock()
+            mock_pub.__aenter__.return_value = mock_pub
+            mock_pub_cls.return_value = mock_pub
+
+            cmd = await service.create_and_publish_command(request, mock_db)
+
+        assert cmd.status == "accepted"
+        mock_db.add.assert_called_once()
 
 
 # ===========================================================================
@@ -299,8 +367,10 @@ class TestListCommands:
         # Mock the count query result.
         count_result = MagicMock()
         count_result.scalar.return_value = 3
-        # Use a side effect to return different results for different queries.
-        mock_db.execute = AsyncMock(side_effect=[count_result, mock_result])
+        # Unfiltered first page runs three queries: count, newest-limit, in-flight.
+        in_flight_result = MagicMock()
+        in_flight_result.scalars.return_value.all.return_value = []
+        mock_db.execute = AsyncMock(side_effect=[count_result, mock_result, in_flight_result])
 
         commands, total = await service.list_commands(mock_db)
         assert total == 3
@@ -329,10 +399,14 @@ class TestListCommands:
         cmd = _make_cmd(target="jira-producer")
         mock_result = MagicMock()
         mock_result.scalars.return_value.all.return_value = [cmd]
+        # Unfiltered-by-status first page: count, newest-limit, then in-flight merge.
+        in_flight_result = MagicMock()
+        in_flight_result.scalars.return_value.all.return_value = []
         mock_db.execute = AsyncMock(
             side_effect=[
                 MagicMock(scalar=MagicMock(return_value=1)),
                 mock_result,
+                in_flight_result,
             ]
         )
 
@@ -355,6 +429,77 @@ class TestListCommands:
         commands, total = await service.list_commands(mock_db, limit=5, offset=5)
         assert total == 10
         assert len(commands) == 0
+
+    @pytest.mark.unit
+    async def test_unfiltered_includes_in_flight_outside_newest_limit(self, mock_db: AsyncMock) -> None:
+        """An unfiltered call surfaces an in-flight row older than the newest limit."""
+        newest = [_make_cmd(status="completed") for _ in range(2)]
+        newest_result = MagicMock()
+        newest_result.scalars.return_value.all.return_value = newest
+
+        older_in_flight = _make_cmd(status="running")
+        in_flight_result = MagicMock()
+        in_flight_result.scalars.return_value.all.return_value = [older_in_flight]
+
+        mock_db.execute = AsyncMock(
+            side_effect=[
+                MagicMock(scalar=MagicMock(return_value=3)),
+                newest_result,
+                in_flight_result,
+            ]
+        )
+
+        commands, total = await service.list_commands(mock_db, limit=2)
+        ids = [c.command_id for c in commands]
+        assert older_in_flight.command_id in ids
+        assert total == len(commands) == 3
+
+    @pytest.mark.unit
+    async def test_status_filtered_returns_only_that_status(self, mock_db: AsyncMock) -> None:
+        """A status-filtered call runs no merge and returns only that status."""
+        completed = _make_cmd(status="completed")
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [completed]
+        mock_db.execute = AsyncMock(
+            side_effect=[
+                MagicMock(scalar=MagicMock(return_value=1)),
+                mock_result,
+            ]
+        )
+
+        commands, total = await service.list_commands(mock_db, status="completed")
+        assert total == 1
+        assert commands[0].status == "completed"
+        assert mock_db.execute.await_count == 2
+
+    @pytest.mark.unit
+    async def test_merge_is_bounded(self, mock_db: AsyncMock) -> None:
+        """The in-flight query carries a SQL LIMIT, bounding the merged list at 2 × limit."""
+        limit = 3
+        newest = [_make_cmd(status="completed") for _ in range(limit)]
+        newest_result = MagicMock()
+        newest_result.scalars.return_value.all.return_value = newest
+
+        in_flight_result = MagicMock()
+        in_flight_result.scalars.return_value.all.return_value = [
+            _make_cmd(status="running") for _ in range(limit)
+        ]
+
+        mock_db.execute = AsyncMock(
+            side_effect=[
+                MagicMock(scalar=MagicMock(return_value=limit)),
+                newest_result,
+                in_flight_result,
+            ]
+        )
+
+        commands, _total = await service.list_commands(mock_db, limit=limit)
+        assert len(commands) <= 2 * limit
+
+        # The bound is enforced by the in-flight query's own LIMIT (the third
+        # execute call); without it the DB would return every in-flight row.
+        in_flight_stmt = mock_db.execute.call_args_list[2].args[0]
+        assert in_flight_stmt._limit_clause is not None
 
 
 # ===========================================================================

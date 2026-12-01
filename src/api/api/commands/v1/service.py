@@ -31,6 +31,15 @@ _VALID_TRANSITIONS: dict[str, set[str]] = {
 }
 
 
+class ScanAlreadyInFlightError(Exception):
+    """Raised when a ``scan`` command would duplicate one already in flight.
+
+    A dedicated type rather than a ``ValueError`` because the router and the
+    scheduler must tell it apart from "unknown target": the former maps it to a
+    409, the latter skips the connector for this tick.
+    """
+
+
 def _validate_state_transition(current: str, new: str) -> None:
     """Raise ``ValueError`` if the transition is not allowed.
 
@@ -71,6 +80,26 @@ async def create_and_publish_command(
     # Validate target.
     if request.target != "*" and not _is_producer_target(request.target):
         raise ValueError(f"Unknown target: '{request.target}'. Must be a known producer container or '*'.")
+
+    # A second scan for the same target is rejected while one is in flight.
+    # Checked before inserting: the new row would otherwise match itself.
+    if request.command_type == "scan":
+        in_flight_stmt = (
+            select(CommandStatus)
+            .where(
+                CommandStatus.target == request.target,
+                CommandStatus.command_type == "scan",
+                CommandStatus.status.in_(("pending", "accepted", "running")),
+            )
+            .order_by(CommandStatus.created_at.desc())
+            .limit(1)
+        )
+        in_flight = (await db.execute(in_flight_stmt)).scalar_one_or_none()
+        if in_flight is not None:
+            raise ScanAlreadyInFlightError(
+                f"A scan for '{request.target}' is already in flight "
+                f"(command_id={in_flight.command_id}, status={in_flight.status})."
+            )
 
     command_id = uuid.uuid4()
     now = datetime.now(timezone.utc)
@@ -136,6 +165,13 @@ async def list_commands(
     """List commands with optional filters and pagination.
 
     Returns a tuple of ``(commands, total_count)``.
+
+    A status-filtered call returns exactly that status.  An unfiltered call
+    returns the newest ``limit`` rows **plus** the newest non-terminal rows for
+    the same target / command_type (capped at ``limit``), so an in-flight scan
+    cannot fall out of the Recent Actions panel.  The merged list is re-sorted
+    ``created_at DESC`` and may therefore exceed ``limit`` but never ``2 ×
+    limit``; ``total`` is the merged length.
     """
     base_query = select(CommandStatus)
     count_query = select(sa_func.count(CommandStatus.id))  # pylint: disable=not-callable
@@ -159,6 +195,31 @@ async def list_commands(
     base_query = base_query.offset(offset).limit(limit)
     result = await db.execute(base_query)
     commands = list(result.scalars().all())
+
+    # Unfiltered first page: additionally surface the newest in-flight rows so a
+    # running scan stays visible (and cancellable) even after newer rows push it
+    # past ``limit``.  The ``offset == 0`` guard keeps paging from repeating them.
+    if status is None and offset == 0:
+        in_flight_query = select(CommandStatus).where(
+            CommandStatus.status.in_(("pending", "accepted", "running"))
+        )
+        if target is not None:
+            in_flight_query = in_flight_query.where(CommandStatus.target == target)
+        if command_type is not None:
+            in_flight_query = in_flight_query.where(CommandStatus.command_type == command_type)
+        in_flight_query = (
+            in_flight_query
+            .order_by(CommandStatus.created_at.desc())
+            .limit(limit)
+        )
+        in_flight_result = await db.execute(in_flight_query)
+        in_flight = list(in_flight_result.scalars().all())
+
+        merged: dict[uuid.UUID, CommandStatus] = {cmd.command_id: cmd for cmd in commands}
+        for cmd in in_flight:
+            merged.setdefault(cmd.command_id, cmd)
+        commands = sorted(merged.values(), key=lambda c: c.created_at, reverse=True)
+        total = len(commands)
 
     return commands, total
 

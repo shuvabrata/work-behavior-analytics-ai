@@ -8,30 +8,41 @@
 > for this plan in `plans/README.md` — unless a reviewer dispatched you and
 > told you they maintain the index.
 
-> **Drift check (run first)**: `git diff --stat 34d4bea3..HEAD -- tests/producers/test_daemon_integration.py tests/producers/conftest.py`
+> **Drift check (run first)**: `git diff --stat e74d084a..HEAD -- tests/producers/test_daemon_integration.py tests/producers/conftest.py`
 > If either file changed since this plan was written, compare the cited code
 > against the live tree before proceeding; on a mismatch, treat it as a STOP
 > condition. Locate every symbol by name, never by the line numbers quoted here.
 
 ## Status
 
-- **Priority**: P3
+- **Priority**: P2 (raised from P3 on 2026-12-01 — the leak now fails the integration suite, see below)
 - **Effort**: S
 - **Risk**: LOW
 - **Depends on**: none
 - **Category**: tests
-- **Planned at**: commit `34d4bea3`, 2026-11-30
+- **Planned at**: commit `e74d084a`, 2026-12-01 (refreshed; originally written against `34d4bea3`)
 
 ## Why this matters
 
-The live `command_status` table holds **242 rows stuck in `accepted`**, and the
-count grows by roughly four rows every time the integration suite runs. Nothing
-reports it: the suite's cleanup is written to delete exactly the rows it creates,
-but the delete cannot connect and its failure is swallowed. A shared dev database
-silently accumulates garbage that (a) makes the Recent Actions panel on a
-connector page list stale scans, (b) is the reason plan 019's duplicate-scan 409
-refuses Run Scan on a dev box, and (c) will eventually confuse anyone reasoning
-about scan state from the table. The fix is small and confined to `tests/`.
+The integration suite's cleanup is written to delete exactly the `command_status`
+rows it creates, but the delete cannot connect and its failure is swallowed.
+Every run therefore leaks rows. Measured on 2026-12-01, one
+`pytest -m "integration and server" tests/producers/test_daemon_integration.py -q`
+moved the table from **812 to 815 rows** (2 `accepted`, 1 `completed`).
+
+Since plan 019 landed (commit `e74d084a`), the leaked `accepted` rows are no
+longer merely cosmetic. Plan 019's duplicate-scan 409 refuses a scan POST while
+any scan for the same target is `pending`/`accepted`/`running`. The finalizer that
+would delete each test's row runs **between** tests, so when it silently fails,
+one test's `accepted` row is still in flight when the next test POSTs a scan for
+the same target — and that POST is rejected. **The suite currently fails: 5 of the
+8 `TestScanEndToEnd` tests error on `assert 409 == 201`.** The leak and the 409
+are coupled; fixing the cleanup is what makes the integration suite pass again.
+
+The 242 `accepted` rows this plan was originally written against have since been
+cleared by hand (the table now holds 0 `accepted` rows), so the residue purge
+(Gate 3) is no longer needed. The leak itself is unchanged and still live. The
+fix is small and confined to `tests/`.
 
 ## Current state
 
@@ -80,14 +91,21 @@ in the same cleanup uses `settings.RABBITMQ_URL`, whose host is `localhost`;
 that resolves from the host (`127.0.0.1:5672`) and works. Only the DB path is
 broken.
 
-**The residue, measured in the live database.** 242 `accepted` rows. The payload
-`{"since": "2026-06-01", "force_full": true}` occurs in the source only in this
-test file's `test_message_with_parameters` and `test_scan_command_with_parameters`;
-**47 distinct minutes** contain such a row, and those 47 minutes hold **191 of the
-242** rows — about four rows per suite run, matching the class's POSTing tests.
-Corroborating that no other sender is responsible: 0 accepted rows carry the UI's
-`{}` shape, and `scan_interval_hours` is NULL for all ten connectors, so the
-scheduler has never fired.
+**The residue, as measured on 2026-12-01.** The table holds **812 rows total, 0 of
+them `accepted`** (`completed` 631, `failed` 157, `cancelled` 24). The 242
+`accepted` rows this plan originally cited have been cleared by hand, so the
+one-time purge (Gate 3) is **no longer applicable** — do not run it. The payload
+`{"since": "2026-06-01", "force_full": true}` still appears in the source only in
+this test file's `test_message_with_parameters` and `test_scan_command_with_parameters`.
+
+**The leak is live and reproduces on demand.** A single run of
+`pytest -m "integration and server" tests/producers/test_daemon_integration.py -q`
+on 2026-12-01 took the table from 812 → 815 rows (2 `accepted`, 1 `completed`),
+confirming the broken cleanup still leaks. The same run **failed 5 of its 8
+`TestScanEndToEnd` tests** with `assert 409 == 201`: plan 019's duplicate-scan 409
+sees the previous test's leaked `accepted` row still in flight and rejects the
+next scan POST. So this plan is now a prerequisite for the integration suite
+being green at all, not just for a tidy table.
 
 ## Commands you will need
 
@@ -96,10 +114,10 @@ up for the integration runs (`docker compose up -d`).
 
 | Purpose | Command | Expected on success |
 |---|---|---|
-| Unit tests (targeted) | `pytest -m unit tests/producers/test_daemon_integration.py -q` | all pass |
+| Unit tests (targeted) | `pytest -m unit tests/producers/test_daemon_integration.py -q` | all pass (the file has no `unit`-marked tests today; the new part-C test is the first) |
 | Full unit suite | `pytest -q -m unit tests --cov=src` | exit 0 |
-| Typecheck | `mypy tests/` | exit 0 for this file |
-| Lint | `pylint tests/producers/test_daemon_integration.py --score=y` | no new complaints |
+| Typecheck (CI gate) | `mypy src/` | exit 0, no errors — **do not run `mypy tests/`**; that file has 19 pre-existing errors and CI does not gate on it |
+| Lint (CI gate) | `pylint src --score=y` | score ≥ 10.0 — **do not lint the test file**; `.pylintrc`'s `ignore-patterns=^test_` skips it entirely, so linting it is a no-op |
 | Residue count (before/after) | `docker compose exec -T postgres psql -U postgres -d postgres -c "select status, count(*) from command_status group by 1 order by 2 desc;"` | see Gates |
 | Integration suite | `pytest -m "integration and server" tests/producers/test_daemon_integration.py -q` | suite runs, row count returned to its prior value afterwards |
 
@@ -170,31 +188,39 @@ browser needed.
 
 **Gate 2 — the leak is actually closed (manual; the stack and a live DB).**
 1. Record the baseline: `select status, count(*) from command_status group by 1`.
+   On 2026-12-01 this was 812 total, 0 `accepted`.
 2. Run `pytest -m "integration and server" tests/producers/test_daemon_integration.py -q`
-   and confirm the suite passes.
-3. Re-run the same count query and confirm the **`accepted` count is unchanged**
-   (the suite's own rows were deleted). A count that grows means the fix did not
-   take effect — STOP and report with both numbers.
+   and confirm the suite passes. **Before this plan's fix, 5 of 8 tests fail with
+   `assert 409 == 201`** (plan 019's 409 tripping over the previous test's leaked
+   `accepted` row); after the fix they must all pass. Treat a still-failing
+   `409 == 201` as evidence the cleanup did not run, not as an unrelated flake.
+3. Re-run the same count query and confirm the total is **unchanged** (the suite's
+   own rows were deleted). A count that grows means the fix did not take effect —
+   STOP and report with both numbers.
 4. Repeat once more to confirm it is stable across runs.
 
-**Gate 3 — purge the existing residue (manual, destructive, needs approval
-first).** The 242 rows predate the fix and no longer have a creating test to
-clean them up. Take this gate only on an explicit go:
+**Gate 3 — purge the existing residue: NOT APPLICABLE as of 2026-12-01.**
+The 242 `accepted` rows this gate was written for have already been cleared; the
+table holds 0 `accepted` rows. **Do not run a delete.** If, at execution time, the
+count from Gate 2 step 1 shows `accepted` rows again, take this gate only on an
+explicit go:
 1. `SELECT` the candidates and show the count before deleting anything:
    `select count(*) from command_status where status='accepted' and created_at < <the date the fix landed>;`
 2. Delete that same predicate, in `command_status` only. No other table.
-3. Re-run the count from Gate 2's step 1 and confirm the `accepted` count is now
-   0 (or only rows created after the fix).
-   Show the before/after counts in the gate report.
+3. Re-run the count and confirm the `accepted` count is now 0 (or only rows
+   created after the fix). Show the before/after counts in the gate report.
 
 ## Done criteria
 
 ALL must hold:
 
 - [ ] `pytest -q -m unit tests` exits 0, including the new cleanup-URL test.
-- [ ] Two consecutive integration runs leave the `command_status` row count
-      unchanged (Gate 2), with both counts recorded.
-- [ ] Gate 3, if taken, is recorded with the before/after counts.
+- [ ] `pytest -m "integration and server" tests/producers/test_daemon_integration.py -q`
+      passes all 8 `TestScanEndToEnd` tests (it fails 5 of 8 before this fix), and
+      two consecutive runs leave the `command_status` row count unchanged
+      (Gate 2), with both counts recorded.
+- [ ] Gate 3 is recorded as not applicable (0 `accepted` rows) unless the count
+      shows otherwise.
 - [ ] `git status --short` shows no file under `src/` modified.
 - [ ] The cleanup's failure path logs the exception rather than discarding it —
       `grep -n "Best-effort cleanup" tests/producers/test_daemon_integration.py`

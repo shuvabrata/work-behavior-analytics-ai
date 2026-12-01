@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import socket
 import uuid
 from datetime import datetime, timezone
 
@@ -38,6 +40,7 @@ import httpx
 import pika
 import pytest
 import pytest_asyncio
+from sqlalchemy.engine import URL, make_url
 
 try:
     import aio_pika
@@ -47,6 +50,7 @@ except ImportError:  # pragma: no cover
     _AIO_PIKA_AVAILABLE = False
 
 from api.settings import settings
+from common.logger import logger
 
 # ── RabbitMQ topology constants ───────────────────────────────────────────
 
@@ -545,6 +549,43 @@ class TestDaemonRouting:
             await jira_msg.ack()
 
 
+# ── Cleanup database URL (host-reachable) ─────────────────────────────────
+
+
+def _cleanup_database_url() -> URL:
+    """Return a database URL the test process can dial from the host.
+
+    These tests run from the host, where the compose service name in
+    ``DATABASE_URL`` does not resolve; the published Postgres port does, so the
+    cleanup rewrites the host to ``127.0.0.1`` when the configured host fails to
+    resolve.
+    """
+    url = make_url(os.environ.get("TEST_DATABASE_URL") or settings.DATABASE_URL)
+    try:
+        socket.gethostbyname(url.host)
+        return url
+    except socket.gaierror:
+        return url.set(host="127.0.0.1", port=url.port or 5432)
+
+
+@pytest.mark.unit
+def test_cleanup_database_url_resolves_from_test_process() -> None:
+    """The cleanup's DSN resolves from the host even when ``DATABASE_URL`` does not."""
+    cleanup_url = _cleanup_database_url()
+    socket.gethostbyname(cleanup_url.host)
+    assert cleanup_url.drivername == "postgresql+asyncpg"
+
+    configured = make_url(settings.DATABASE_URL)
+    try:
+        socket.gethostbyname(configured.host)
+        configured_resolves = True
+    except socket.gaierror:
+        configured_resolves = False
+    if not configured_resolves:
+        assert cleanup_url.host == "127.0.0.1"
+        assert cleanup_url.port == 5432
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 #  Test class: End-to-end scan lifecycle
 # ═══════════════════════════════════════════════════════════════════════════
@@ -597,23 +638,25 @@ class TestScanEndToEnd:
         # event loop (the original loop is closed by the time the finalizer
         # runs).
         async def _clean_db() -> None:
-            from api.db.session import ASYNC_SESSION_LOCAL, engine  # pylint: disable=import-outside-toplevel
             from api.db.models.command_status import CommandStatus  # pylint: disable=import-outside-toplevel
+            from sqlalchemy.ext.asyncio import create_async_engine  # pylint: disable=import-outside-toplevel
             import sqlalchemy  # pylint: disable=import-outside-toplevel
-            async with ASYNC_SESSION_LOCAL() as session:
-                await session.execute(
-                    sqlalchemy.delete(CommandStatus).where(
-                        CommandStatus.command_id.in_(command_ids)
+            cleanup_engine = create_async_engine(_cleanup_database_url())
+            try:
+                async with cleanup_engine.begin() as conn:
+                    await conn.execute(
+                        sqlalchemy.delete(CommandStatus).where(
+                            CommandStatus.command_id.in_(command_ids)
+                        )
                     )
-                )
-                await session.commit()
-            # Dispose the engine so pooled connections don't leak warnings
-            # when their (closed) event loop is garbage collected.
-            await engine.dispose()
+            finally:
+                # Dispose the engine so pooled connections don't leak warnings
+                # when their (closed) event loop is garbage collected.
+                await cleanup_engine.dispose()
         try:
             asyncio.run(_clean_db())
-        except Exception:  # pylint: disable=broad-except
-            pass  # Best-effort cleanup
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.warning(f"Best-effort cleanup of command_status rows failed: {exc!r}")
 
     # ── tests ─────────────────────────────────────────────────────────────
 

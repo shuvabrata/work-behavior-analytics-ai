@@ -824,6 +824,70 @@ class TestTestConnectionCallback:
         assert result == (no_update, no_update)
 
 
+class TestScanLockoutCallbacks:
+    """Tests for the Run Scan lockout (``lock_run_scan`` / ``release_run_scan_lock``)."""
+
+    def test_lock_disables_button_and_enables_interval(self):
+        """A press disables the button and starts the lockout interval."""
+        from ui.pages.connectors.callbacks import lock_run_scan
+
+        with patch("ui.pages.connectors.callbacks.callback_context") as mock_ctx:
+            mock_ctx.triggered = [{"prop_id": ".n_clicks", "value": 1, "type": "", "index": ""}]
+            result = lock_run_scan([1])
+
+        disabled_values, interval_disabled = result
+        assert disabled_values == [True]
+        assert interval_disabled is False
+
+    def test_lock_no_trigger_raises_prevent_update(self):
+        """No trigger → PreventUpdate."""
+        from ui.pages.connectors.callbacks import lock_run_scan
+
+        with patch("ui.pages.connectors.callbacks.callback_context") as mock_ctx:
+            mock_ctx.triggered = []
+            with pytest.raises(PreventUpdate):
+                lock_run_scan([None])
+
+    def test_release_reverses_both(self):
+        """The interval firing re-enables the button and disables itself."""
+        from ui.pages.connectors.callbacks import release_run_scan_lock
+
+        with patch("ui.pages.connectors.callbacks.callback_context") as mock_ctx:
+            mock_ctx.triggered = [{"prop_id": "run-scan-lockout.n_intervals", "value": 1, "type": "", "index": ""}]
+            result = release_run_scan_lock(1, [{"type": "connector-run-scan", "connector_type": "github"}])
+
+        disabled_values, interval_disabled = result
+        assert disabled_values == [False]
+        assert interval_disabled is True
+
+
+class TestRunScanConflictAlert:
+    """Tests for the 409 ``scan_in_flight`` branch in ``handle_run_scan``."""
+
+    def test_409_returns_alert_and_opens_panel(self):
+        """A 409 scan_in_flight renders the API message and opens the panel."""
+        from ui.pages.connectors.callbacks import handle_run_scan
+        from ui.api_client import ApiError
+
+        with (
+            patch("ui.pages.connectors.callbacks.callback_context") as mock_ctx,
+            patch("ui.pages.connectors.callbacks.api_client.post") as mock_post,
+        ):
+            mock_ctx.triggered = [{"prop_id": ".n_clicks", "value": 1, "type": "", "index": ""}]
+            mock_ctx.triggered_id = {"type": "connector-run-scan", "connector_type": "github"}
+            mock_post.side_effect = ApiError(
+                409,
+                detail={"error": "scan_in_flight", "message": "A scan is already in flight."},
+                detail_error="scan_in_flight",
+                message="A scan is already in flight.",
+            )
+
+            alert, expand, scans = handle_run_scan([1])
+
+        assert expand is True
+        assert "A scan is already in flight." in _flatten_dash(alert)
+
+
 class TestConnectorSettingsLayout:
     """Test connector-level settings rendering in get_detail_layout."""
 

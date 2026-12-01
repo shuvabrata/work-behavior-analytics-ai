@@ -42,6 +42,11 @@ from .components.tooltips import FIELD_TOOLTIPS
 
 _MONO_FONT = "'SFMono-Regular', 'Consolas', 'Menlo', monospace"
 
+#: How long Run Scan stays disabled after a press.  A UI debounce, not an
+#: operational knob: it covers the observed 1.1–1.8s accidental-second-press
+#: gaps with margin.  Kept as a constant so it is cheap to revise.
+SCAN_LOCKOUT_MS = 5000
+
 
 def get_layout() -> html.Div:
     return html.Div(
@@ -257,6 +262,7 @@ def get_detail_layout(connector_type: str) -> html.Div:
                         storage_type="memory",
                     ),
                     dcc.Interval(id="connector-scans-poll", interval=settings.CONNECTOR_SCAN_POLL_INTERVAL, disabled=True),
+                    dcc.Interval(id="run-scan-lockout", interval=SCAN_LOCKOUT_MS, n_intervals=0, disabled=True),
                     dcc.ConfirmDialog(
                         id="connector-delete-confirm",
                         message="Are you sure you want to delete ALL configurations "

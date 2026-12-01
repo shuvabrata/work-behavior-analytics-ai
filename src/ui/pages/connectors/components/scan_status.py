@@ -148,16 +148,20 @@ def render_scan_item(command: dict) -> html.Div:  # type: ignore[type-arg]
 
     command_id = str(command.get("command_id", ""))
 
-    # Raw result_summary hover — expose the full JSON for any scan result
-    # that carries one (completed, failed, cancelled, test, etc.).
-    raw_summary_part: list[Any] = []
-    if result_summary is not None:
-        tooltip_id = f"scan-summary-json-{command_id}"
-        try:
-            raw_json = json.dumps(result_summary, indent=2, sort_keys=True)
-        except (TypeError, ValueError):
-            raw_json = str(result_summary)
-        raw_summary_part = [
+    # The `</>` affordance is on every row, not only rows with a result summary:
+    # the 409 "scan already in flight" alert quotes a command_id, and the row it
+    # names is usually a running/accepted scan that has no summary yet.
+    details_part: list[Any] = []
+    if command_id:
+        tooltip_id = f"scan-details-{command_id}"
+        body_lines = [f"command_id: {command_id}"]
+        if result_summary is not None:
+            try:
+                raw_json = json.dumps(result_summary, indent=2, sort_keys=True)
+            except (TypeError, ValueError):
+                raw_json = str(result_summary)
+            body_lines += ["", raw_json]
+        details_part = [
             html.I(
                 className="fas fa-code",
                 id=tooltip_id,
@@ -171,7 +175,7 @@ def render_scan_item(command: dict) -> html.Div:  # type: ignore[type-arg]
             dbc.Popover(
                 dbc.PopoverBody(
                     html.Pre(
-                        raw_json,
+                        "\n".join(body_lines),
                         style={
                             "fontFamily": "monospace",
                             "fontSize": "11px",
@@ -191,9 +195,9 @@ def render_scan_item(command: dict) -> html.Div:  # type: ignore[type-arg]
 
     # Combine prefix and error into a single line
     detail_line = html.Span(
-        [detail_prefix + " | ", error_part] + raw_summary_part
+        [detail_prefix + " | ", error_part] + details_part
         if detail_prefix
-        else [error_part] + raw_summary_part,
+        else [error_part] + details_part,
         style={
             "fontFamily": FONT_SANS,
             "fontSize": FONT_SIZE_XSMALL,

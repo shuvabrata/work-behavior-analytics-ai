@@ -199,6 +199,70 @@ class TestRenderScanItem:
         assert "Started:" in text
         assert "Completed:" in text
 
+    def test_details_affordance_present_without_result_summary(self):
+        """A running row with no result_summary still renders the `</>` icon."""
+        cmd = {
+            "command_id": str(uuid.uuid4()),
+            "status": "running",
+            "created_at": "2026-07-31T10:00:00Z",
+            "started_at": "2026-07-31T10:00:01Z",
+        }
+        result = render_scan_item(cmd)
+        icons = self._collect_icons(result)
+        assert "fas fa-code" in icons
+
+    @pytest.mark.parametrize("status", ["accepted", "pending"])
+    def test_details_affordance_present_for_in_flight_states(self, status):
+        """Accepted and pending rows (no summary) also carry the `</>` icon."""
+        cmd = {
+            "command_id": str(uuid.uuid4()),
+            "status": status,
+            "created_at": "2026-07-31T10:00:00Z",
+        }
+        result = render_scan_item(cmd)
+        icons = self._collect_icons(result)
+        assert "fas fa-code" in icons
+
+    def test_details_popover_body_carries_command_id(self):
+        """The popover body exposes the row's command_id."""
+        command_id = str(uuid.uuid4())
+        cmd = {
+            "command_id": command_id,
+            "status": "running",
+            "created_at": "2026-07-31T10:00:00Z",
+        }
+        result = render_scan_item(cmd)
+        text = self._flatten_text(result)
+        assert command_id in text
+
+    def test_details_popover_shows_summary_when_present(self):
+        """A completed row exposes both its command_id and its summary."""
+        command_id = str(uuid.uuid4())
+        cmd = {
+            "command_id": command_id,
+            "status": "completed",
+            "created_at": "2026-07-31T10:00:00Z",
+            "started_at": "2026-07-31T10:00:01Z",
+            "completed_at": "2026-07-31T10:02:30Z",
+            "result_summary": {"items_synced": 42},
+        }
+        result = render_scan_item(cmd)
+        text = self._flatten_text(result)
+        assert command_id in text
+        assert "items_synced" in text
+
+    def test_details_popover_without_summary_has_no_stray_block(self):
+        """A summary-less row shows the command_id and does not raise."""
+        command_id = str(uuid.uuid4())
+        cmd = {
+            "command_id": command_id,
+            "status": "pending",
+            "created_at": "2026-07-31T10:00:00Z",
+        }
+        result = render_scan_item(cmd)
+        text = self._flatten_text(result)
+        assert command_id in text
+
 
 # ---------------------------------------------------------------------------
 # _render_top_action_bar & _render_recent_scans

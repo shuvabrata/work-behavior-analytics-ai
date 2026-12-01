@@ -39,6 +39,11 @@ async def create_command(
     try:
         cmd = await service.create_and_publish_command(payload, db)
         return CommandResponse.model_validate(cmd)
+    except service.ScanAlreadyInFlightError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "scan_in_flight", "message": str(exc)},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

@@ -44,7 +44,7 @@ import httpx
 import pika
 
 from common.auth import ServiceTokenError, get_service_token, invalidate_service_token
-from common.command_n_control.models import CommandEnvelope, CommandStatusUpdate
+from common.command_n_control.models import CommandEnvelope, CommandStatusUpdate, CommandStatusValue
 from common.logger import logger
 from common.runtime_settings import RuntimeConfigCache
 from common.runtime_settings.client import fetch_runtime_snapshot
@@ -397,14 +397,20 @@ def _finalize_if_active(
     command_id: uuid.UUID,
     error_message: str,
     result_summary: dict[str, Any] | None = None,
+    terminal_status: CommandStatusValue = "failed",
 ) -> bool:
-    """Mark a command ``failed`` unless it has already reached a terminal state.
+    """Mark a command terminal unless it has already reached a terminal state.
 
     Used to reconcile rows orphaned by a child process that died without
     reporting.  A GET is issued first so an already-terminal row (``completed``,
     ``failed``, ``cancelled``) is left untouched — the API rejects transitions
     out of a terminal state with a 422, and a scan that legitimately finished
     must not be relabelled a failure.
+
+    ``terminal_status`` defaults to ``"failed"`` so the SIGCHLD, startup-orphan
+    and shutdown callers are unchanged.  A cancel-initiated reconciliation
+    passes ``"cancelled"`` so a deliberate cancel of a not-yet-started scan
+    reads "Cancelled" rather than "Failed".
 
     The GET-then-PATCH is deliberately not atomic.  If the row completes in
     between, the PATCH is rejected by the server's transition validator and the
@@ -421,7 +427,7 @@ def _finalize_if_active(
         return False
     logger.warning(f"Reconciling orphaned command command_id={command_id} was={current} error={error_message}")
     _update_status(command_id, CommandStatusUpdate(
-        status="failed",
+        status=terminal_status,
         completed_at=datetime.now(timezone.utc),
         error_message=error_message,
         result_summary=result_summary,
@@ -433,7 +439,24 @@ def _spawn_scan(
     envelope: CommandEnvelope,
     producer_main_path: str,
 ) -> Optional[subprocess.Popen]:  # type: ignore[type-arg]
-    """Spawn a child process to run the scan (or reject if at capacity)."""
+    """Spawn a child process to run the scan (or reject if at capacity).
+
+    A scan whose row has already reached a terminal state is refused: cancelling
+    a queued scan marks the row ``cancelled`` while the envelope is still in
+    RabbitMQ, and spawning it anyway would run a scan the operator cancelled.
+    No status is PATCHed on this path — the row is terminal on purpose, and
+    rewriting it would undo the operator's cancel (or a completed scan).  An
+    unreadable status (``None``) is treated as non-terminal, matching
+    ``_get_command_status``'s "unreadable means do not guess" convention.
+    """
+    current = _get_command_status(envelope.command_id)
+    if current in ("completed", "failed", "cancelled"):
+        logger.info(
+            f"Skipping scan spawn — command already terminal "
+            f"command_id={envelope.command_id} status={current}"
+        )
+        return None
+
     if len(_children) >= _max_scans:
         logger.warning(f"Max concurrent scans reached ({_max_scans}) — rejecting command_id={envelope.command_id}")
         _update_status(envelope.command_id, CommandStatusUpdate(
@@ -525,6 +548,7 @@ def _cancel_scan(envelope: CommandEnvelope) -> None:
         _finalize_if_active(
             target_command_id,
             error_message="Scan process not found — orphaned",
+            terminal_status="cancelled",
         )
         _update_status(cancel_command_id, CommandStatusUpdate(
             status="completed", completed_at=datetime.now(timezone.utc),
@@ -552,6 +576,7 @@ def _cancel_scan(envelope: CommandEnvelope) -> None:
         _finalize_if_active(
             target_command_id,
             error_message="Scan process exited before cancel",
+            terminal_status="cancelled",
         )
         _update_status(cancel_command_id, CommandStatusUpdate(
             status="completed", completed_at=datetime.now(timezone.utc),

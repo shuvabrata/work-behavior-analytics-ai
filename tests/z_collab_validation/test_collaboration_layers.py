@@ -1,23 +1,31 @@
-"""Per-layer validation of the collaboration score Cypher query against live Neo4j.
+"""Per-layer validation of the collaboration Cypher queries against live Neo4j.
 
 Requires a live Neo4j instance.
 
 Each test isolates one collaboration layer by enabling only that layer, runs the
 full query against the live graph, and asserts at least one person-pair is
-returned. Results are collected and written to tests/collab_validation/results/
-as timestamped HTML and JSON reports via the conftest.py session hook.
+returned. The reconciliation test is the drift gate between the two query files:
+it asserts that the explain query's per-layer breakdown sums to the scoring
+query's own total for the same pair, so editing a traversal in one file and not
+the other fails here rather than silently changing the edge weights.
+
+Results are collected and written to tests/collab_validation/results/ as
+timestamped HTML and JSON reports via the conftest.py session hook.
 
 Run:
     pytest tests/collab_validation/ -v
 """
 
+import math
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from domain.collaboration.config import CollaborationNetworkConfig, LAYER_ORDER
+from api.analytics.collaboration.explain import OUTPUT_ONLY_GATES, build_layer_breakdown
 from api.analytics.collaboration.queries_loader import load_collaboration_explain_query
 from api.api.graph.v1.query import execute_cypher_query
 from api.settings import settings
@@ -31,6 +39,14 @@ pytestmark = [pytest.mark.integration, pytest.mark.neo4j]
 #: requested people. The bound is deliberately loose (a warm run is ~40 ms) so it
 #: catches a regression to whole-graph expansion without flaking on a slow host.
 _HEAVY_QUERY_BOUND_MS = 2000
+
+#: How many of a layer's heaviest pairs the reconciliation test checks. One is
+#: not enough, because sensitivity to a drift is uneven across pairs: removing
+#: the excluded-suffix filter from the ``shared_file_commits`` block of the
+#: explain query was measured to change that layer's score at ranks 0 and 2-10
+#: while leaving rank 1 unchanged. A drift can therefore be invisible to any
+#: single pair, and a one-pair gate would pass against divergent queries.
+_RECONCILE_PAIRS_PER_LAYER = 5
 
 _QUERY_PATH = (
     Path(__file__).resolve().parent.parent.parent
@@ -114,21 +130,34 @@ def test_each_layer_returns_data(layer: str, track_result):
     )
 
 
-def _find_pair_for_layer(layer: str) -> tuple[str, str] | None:
-    """Return one (person_a, person_b) pair the scoring query returns for this layer."""
-    config = CollaborationNetworkConfig.from_query_values(
+def _single_layer_config(layer: str) -> CollaborationNetworkConfig:
+    """The definitional config that isolates one layer for both queries."""
+    return CollaborationNetworkConfig.from_query_values(
         {"layers": layer, "lookback_days": 90, "min_pair_score": 1, "exclude_bots": True}
     )
-    query = _QUERY_PATH.read_text(encoding="utf-8")
-    records = execute_cypher_query(
-        query,
+
+
+def _score_rows_for_layer(layer: str) -> list[Mapping[str, Any]]:
+    """Return the scoring query's pair rows for one isolated layer, heaviest first."""
+    return execute_cypher_query(
+        _QUERY_PATH.read_text(encoding="utf-8"),
         timeout=settings.NEO4J_QUERY_TIMEOUT,
-        parameters=config.to_cypher_parameters(),
+        parameters=_single_layer_config(layer).to_cypher_parameters(),
     )
-    if not records:
+
+
+def _score_row_for_layer(layer: str) -> Mapping[str, Any] | None:
+    """Return the scoring query's heaviest pair row for one isolated layer."""
+    rows = _score_rows_for_layer(layer)
+    return rows[0] if rows else None
+
+
+def _find_pair_for_layer(layer: str) -> tuple[str, str] | None:
+    """Return one (person_a, person_b) pair the scoring query returns for this layer."""
+    row = _score_row_for_layer(layer)
+    if row is None:
         return None
-    first = records[0]
-    return str(first["person1_wba_id"]), str(first["person2_wba_id"])
+    return str(row["person1_wba_id"]), str(row["person2_wba_id"])
 
 
 @pytest.mark.parametrize("layer", LAYER_ORDER)
@@ -191,6 +220,95 @@ def test_explain_query_isolates_each_layer(layer: str, track_result):
     assert passed, (
         f"Explain query returned no evidence for layer '{layer}' on pair "
         f"{person_a} / {person_b} that the scoring query does report."
+    )
+
+
+def _explain_total_for_pair(
+    config: CollaborationNetworkConfig, person_a: str, person_b: str
+) -> float:
+    """Run the explain query for one pair and return its reconciled weight."""
+    params: dict[str, Any] = {
+        key: value
+        for key, value in config.to_cypher_parameters().items()
+        if key not in OUTPUT_ONLY_GATES
+    }
+    params.update(person_a=person_a, person_b=person_b, artifact_limit=25)
+    records = execute_cypher_query(
+        load_collaboration_explain_query(),
+        timeout=settings.NEO4J_QUERY_TIMEOUT,
+        parameters=params,
+    )
+    breakdown = build_layer_breakdown(records, config)
+    return sum(entry.sub_score for entry in breakdown if entry.enabled)
+
+
+@pytest.mark.parametrize("layer", LAYER_ORDER)
+def test_explain_reconciles_with_the_scoring_query(layer: str, track_result):
+    """The explain breakdown sums to the scoring query's own total, per layer.
+
+    This is the drift gate between the two query files. Everything the two
+    queries must agree on — the traversal, the gates, the lookback window, the
+    canonicalisation and the count expression — is asserted here through its
+    observable consequence: for a pair the scoring query reports, the explain
+    query's per-layer evidence must damp to exactly the score the scoring query
+    computed for that same pair. Editing a traversal in one file and not the
+    other changes one side of this equality and fails the test.
+
+    Several pairs are reconciled, not just the heaviest one, because sensitivity
+    to a drift is uneven across pairs — see ``_RECONCILE_PAIRS_PER_LAYER``. The
+    heaviest pairs are the ones worth checking, since they carry the most
+    evidence, but no single pair is trusted to represent the layer.
+
+    Both queries are driven from the same single-layer config; a config
+    mismatch would make the equality meaningless.
+    """
+    config = _single_layer_config(layer)
+    rows = _score_rows_for_layer(layer)
+    if not rows:
+        track_result({
+            "layer": layer,
+            "status": "SKIP",
+            "row_count": 0,
+            "elapsed_ms": 0,
+            "message": "no scoring-query pair for this layer — nothing to reconcile",
+        })
+        pytest.skip(f"no scoring-query pair available for layer '{layer}'")
+
+    checked = rows[:_RECONCILE_PAIRS_PER_LAYER]
+    drifts: list[str] = []
+    t0 = time.time()
+    for row in checked:
+        person_a = str(row["person1_wba_id"])
+        person_b = str(row["person2_wba_id"])
+        score_total = float(row["total_collaboration_score"])
+        explain_total = _explain_total_for_pair(config, person_a, person_b)
+        if not math.isclose(explain_total, score_total, rel_tol=1e-9, abs_tol=1e-9):
+            drifts.append(
+                f"{person_a} / {person_b}: explain={explain_total!r} "
+                f"score={score_total!r}"
+            )
+    elapsed_ms = int((time.time() - t0) * 1000)
+
+    passed = not drifts
+    track_result({
+        "layer": layer,
+        "status": "PASS" if passed else "FAIL",
+        "row_count": len(checked),
+        "elapsed_ms": elapsed_ms,
+        "message": (
+            f"{len(checked)} pairs reconciled"
+            if passed
+            else f"{len(drifts)}/{len(checked)} pairs drifted — " + "; ".join(drifts[:3])
+        ),
+    })
+
+    assert passed, (
+        f"Layer '{layer}' does not reconcile on {len(drifts)} of "
+        f"{len(checked)} pairs checked. The explain breakdown disagrees with "
+        f"the scoring query's own total: {drifts[0]}. One of the two query "
+        f"files changed without the other — check the MATCH, the gates, the "
+        f"lookback window and the count expression of this layer's block in "
+        f"both collaboration_score.cypher and collaboration_explain.cypher."
     )
 
 

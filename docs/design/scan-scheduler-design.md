@@ -20,7 +20,7 @@ path a manual trigger uses. No new containers or message queues are introduced.
 | 2 | "Due" anchor | `MAX(created_at)` from `command_status` — any status, `command_type='scan'` | Last *attempted* scan resets the clock; failed scans don't compress the schedule |
 | 3 | Schedule config storage | `scan_interval_hours` column on the `connectors` table | The schedule is a connector property; it belongs with the connector row |
 | 4 | Tick frequency | 10 min default, `SCHEDULER_TICK_MINUTES` env var | Acceptable jitter; configurable for dev/test |
-| 5 | Concurrent scans | Fire unconditionally | The producer owns concurrency via `MAX_CONCURRENT_SCANS` |
+| 5 | Concurrent scans | Fire unless a scan for the target is already in flight | The producer owns concurrency via `MAX_CONCURRENT_SCANS`; the command path also rejects a duplicate scan for a target that is `pending`, `accepted`, or `running` |
 | 6 | First-run | Natural — no history fires immediately; manual scans reset the clock | Consistent, simple behavior |
 | 7 | API surface | Extend `ConnectorStatus` GET + existing `PATCH /connectors/{type}` | No new routes; GET returns what it owns |
 | 8 | Non-schedulable connectors | No special logic | Registry lookup naturally skips them |
@@ -89,8 +89,10 @@ submitted with the save payload. Leaving it blank disables scheduled scanning.
 
 - **Leader failover**: if the lease-holding instance dies, its lease expires within
   `2 × tick_interval` and another instance takes over automatically.
-- **Concurrent scans**: the scheduler fires scans unconditionally; the producer is
-  responsible for limiting concurrent scans via `MAX_CONCURRENT_SCANS`.
+- **Concurrent scans**: the scheduler fires a scan unless one for the same target is
+  already in flight (`pending`, `accepted`, or `running`); a skip is logged at INFO and
+  the connector is retried on the next tick. The producer additionally limits concurrent
+  scans via `MAX_CONCURRENT_SCANS`.
 - **Orphaned scans**: the producer daemon owns reconciliation for commands
   targeting it. A scan child that dies without reporting (SIGKILL, OOM,
   container restart) is marked `failed` by one of three paths:

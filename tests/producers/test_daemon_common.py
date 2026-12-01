@@ -467,6 +467,33 @@ class TestPollTestChildren:
         cmd = mock_popen.call_args[0][0]
         assert "/custom/path/main.py" in cmd
 
+    def test_spawn_scan_skips_terminal_row_without_patching(self):
+        """A terminal row is not spawned and not PATCHed."""
+        envelope = _make_envelope()
+
+        with patch.object(daemon_mod, "_get_command_status", return_value="cancelled"):
+            with patch.object(daemon_mod, "_update_status") as mock_status:
+                with patch("subprocess.Popen") as mock_popen:
+                    result = daemon_mod._spawn_scan(envelope, "/fake/main.py")
+
+        assert result is None
+        mock_popen.assert_not_called()
+        mock_status.assert_not_called()
+
+    def test_spawn_scan_spawns_when_status_unreadable(self):
+        """An unreadable status (None) is treated as non-terminal and spawns."""
+        envelope = _make_envelope()
+        fake_popen = MagicMock(spec=subprocess.Popen)
+        fake_popen.pid = 33333
+
+        with patch.object(daemon_mod, "_get_command_status", return_value=None):
+            with patch.object(daemon_mod, "_update_status"):
+                with patch("subprocess.Popen", return_value=fake_popen) as mock_popen:
+                    result = daemon_mod._spawn_scan(envelope, "/fake/main.py")
+
+        assert result is fake_popen
+        mock_popen.assert_called_once()
+
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1200,6 +1227,39 @@ class TestCancelHandler:
         assert child_pid not in daemon_mod._children
         # Cancel command should be completed
         assert (cancel_command_id, "completed") in status_updates
+
+    def test_cancel_orphaned_scan_marked_cancelled_no_pid(self):
+        """The no-PID cancel path finalizes the target as ``cancelled``."""
+        scan_command_id = uuid.uuid4()
+        envelope = _make_envelope(
+            command_type="cancel",
+            parameters={"cancel_command_id": str(scan_command_id)},
+        )
+        with patch.object(daemon_mod, "_update_status"):
+            with patch.object(daemon_mod, "_finalize_if_active") as mock_finalize:
+                daemon_mod._cancel_scan(envelope)
+
+        mock_finalize.assert_called_once()
+        assert mock_finalize.call_args[0][0] == scan_command_id
+        assert mock_finalize.call_args[1]["terminal_status"] == "cancelled"
+
+    def test_cancel_orphaned_scan_marked_cancelled_process_gone(self):
+        """The ProcessLookupError cancel path finalizes the target as ``cancelled``."""
+        scan_command_id = uuid.uuid4()
+        child_pid = 8765
+        daemon_mod._children[child_pid] = scan_command_id
+        envelope = _make_envelope(
+            command_type="cancel",
+            parameters={"cancel_command_id": str(scan_command_id)},
+        )
+        with patch.object(daemon_mod, "_update_status"):
+            with patch.object(daemon_mod, "_finalize_if_active") as mock_finalize:
+                with patch("os.kill", side_effect=ProcessLookupError):
+                    daemon_mod._cancel_scan(envelope)
+
+        mock_finalize.assert_called_once()
+        assert mock_finalize.call_args[0][0] == scan_command_id
+        assert mock_finalize.call_args[1]["terminal_status"] == "cancelled"
 
     def test_cancel_no_live_process_reconciles_target(self):
         """Cancel with no live child reconciles the target and reports completed.

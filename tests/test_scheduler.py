@@ -223,3 +223,55 @@ class TestGetDueConnectors:
         with patch("api.scheduler.CONNECTOR_REGISTRY", REGISTRY_WITH_PRODUCER):
             due = await _get_due_connectors(mock_db, now)
         assert due == [("github", "github-producer")]
+
+
+# ===========================================================================
+# scheduler_loop — in-flight skip
+# ===========================================================================
+
+
+class TestSchedulerInFlightSkip:
+    """The tick loop skips a connector whose scan is already in flight."""
+
+    @pytest.mark.asyncio
+    async def test_in_flight_scan_logs_info_and_inserts_no_row(self):
+        """A ScanAlreadyInFlightError is logged at INFO and no row is inserted."""
+        import asyncio as _asyncio
+
+        from api.api.commands.v1.service import ScanAlreadyInFlightError
+        import api.scheduler as scheduler_mod
+
+        connector = _make_connector(connector_type="github", scan_interval_hours=24)
+
+        sleep_calls = {"n": 0}
+
+        async def _fake_sleep(_seconds):
+            # Let the first tick run, then cancel the loop on the next iteration.
+            sleep_calls["n"] += 1
+            if sleep_calls["n"] > 1:
+                raise _asyncio.CancelledError
+
+        session = AsyncMock()
+        session.execute = AsyncMock(side_effect=[
+            _execute_result(rowcount=1),                 # lease acquire
+            _execute_result(scalars=[connector]),        # connector list
+            _execute_result(scalar_one_or_none=None),    # MAX(created_at) → never scanned
+        ])
+        session.__aenter__.return_value = session
+        session.__aexit__.return_value = None
+        session.commit = AsyncMock()
+
+        with patch.object(scheduler_mod, "ASYNC_SESSION_LOCAL", return_value=session), \
+                patch.object(
+                    scheduler_mod,
+                    "create_and_publish_command",
+                    AsyncMock(side_effect=ScanAlreadyInFlightError("in flight")),
+                ) as mock_create, \
+                patch.object(scheduler_mod, "CONNECTOR_REGISTRY", REGISTRY_WITH_PRODUCER), \
+                patch.object(scheduler_mod.asyncio, "sleep", _fake_sleep), \
+                patch.object(scheduler_mod.logger, "info") as mock_info:
+            with pytest.raises(_asyncio.CancelledError):
+                await scheduler_mod.scheduler_loop(instance_id="inst-A", tick_minutes=10)
+
+        mock_create.assert_awaited_once()
+        assert any("already in flight" in str(call.args[0]) for call in mock_info.call_args_list)

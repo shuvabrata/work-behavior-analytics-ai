@@ -199,6 +199,70 @@ class TestRenderScanItem:
         assert "Started:" in text
         assert "Completed:" in text
 
+    def test_details_affordance_present_without_result_summary(self):
+        """A running row with no result_summary still renders the `</>` icon."""
+        cmd = {
+            "command_id": str(uuid.uuid4()),
+            "status": "running",
+            "created_at": "2026-07-31T10:00:00Z",
+            "started_at": "2026-07-31T10:00:01Z",
+        }
+        result = render_scan_item(cmd)
+        icons = self._collect_icons(result)
+        assert "fas fa-code" in icons
+
+    @pytest.mark.parametrize("status", ["accepted", "pending"])
+    def test_details_affordance_present_for_in_flight_states(self, status):
+        """Accepted and pending rows (no summary) also carry the `</>` icon."""
+        cmd = {
+            "command_id": str(uuid.uuid4()),
+            "status": status,
+            "created_at": "2026-07-31T10:00:00Z",
+        }
+        result = render_scan_item(cmd)
+        icons = self._collect_icons(result)
+        assert "fas fa-code" in icons
+
+    def test_details_popover_body_carries_command_id(self):
+        """The popover body exposes the row's command_id."""
+        command_id = str(uuid.uuid4())
+        cmd = {
+            "command_id": command_id,
+            "status": "running",
+            "created_at": "2026-07-31T10:00:00Z",
+        }
+        result = render_scan_item(cmd)
+        text = self._flatten_text(result)
+        assert command_id in text
+
+    def test_details_popover_shows_summary_when_present(self):
+        """A completed row exposes both its command_id and its summary."""
+        command_id = str(uuid.uuid4())
+        cmd = {
+            "command_id": command_id,
+            "status": "completed",
+            "created_at": "2026-07-31T10:00:00Z",
+            "started_at": "2026-07-31T10:00:01Z",
+            "completed_at": "2026-07-31T10:02:30Z",
+            "result_summary": {"items_synced": 42},
+        }
+        result = render_scan_item(cmd)
+        text = self._flatten_text(result)
+        assert command_id in text
+        assert "items_synced" in text
+
+    def test_details_popover_without_summary_has_no_stray_block(self):
+        """A summary-less row shows the command_id and does not raise."""
+        command_id = str(uuid.uuid4())
+        cmd = {
+            "command_id": command_id,
+            "status": "pending",
+            "created_at": "2026-07-31T10:00:00Z",
+        }
+        result = render_scan_item(cmd)
+        text = self._flatten_text(result)
+        assert command_id in text
+
 
 # ---------------------------------------------------------------------------
 # _render_top_action_bar & _render_recent_scans
@@ -822,6 +886,70 @@ class TestTestConnectionCallback:
             result = handle_item_test_connection([None])
 
         assert result == (no_update, no_update)
+
+
+class TestScanLockoutCallbacks:
+    """Tests for the Run Scan lockout (``lock_run_scan`` / ``release_run_scan_lock``)."""
+
+    def test_lock_disables_button_and_enables_interval(self):
+        """A press disables the button and starts the lockout interval."""
+        from ui.pages.connectors.callbacks import lock_run_scan
+
+        with patch("ui.pages.connectors.callbacks.callback_context") as mock_ctx:
+            mock_ctx.triggered = [{"prop_id": ".n_clicks", "value": 1, "type": "", "index": ""}]
+            result = lock_run_scan([1])
+
+        disabled_values, interval_disabled = result
+        assert disabled_values == [True]
+        assert interval_disabled is False
+
+    def test_lock_no_trigger_raises_prevent_update(self):
+        """No trigger → PreventUpdate."""
+        from ui.pages.connectors.callbacks import lock_run_scan
+
+        with patch("ui.pages.connectors.callbacks.callback_context") as mock_ctx:
+            mock_ctx.triggered = []
+            with pytest.raises(PreventUpdate):
+                lock_run_scan([None])
+
+    def test_release_reverses_both(self):
+        """The interval firing re-enables the button and disables itself."""
+        from ui.pages.connectors.callbacks import release_run_scan_lock
+
+        with patch("ui.pages.connectors.callbacks.callback_context") as mock_ctx:
+            mock_ctx.triggered = [{"prop_id": "run-scan-lockout.n_intervals", "value": 1, "type": "", "index": ""}]
+            result = release_run_scan_lock(1, [{"type": "connector-run-scan", "connector_type": "github"}])
+
+        disabled_values, interval_disabled = result
+        assert disabled_values == [False]
+        assert interval_disabled is True
+
+
+class TestRunScanConflictAlert:
+    """Tests for the 409 ``scan_in_flight`` branch in ``handle_run_scan``."""
+
+    def test_409_returns_alert_and_opens_panel(self):
+        """A 409 scan_in_flight renders the API message and opens the panel."""
+        from ui.pages.connectors.callbacks import handle_run_scan
+        from ui.api_client import ApiError
+
+        with (
+            patch("ui.pages.connectors.callbacks.callback_context") as mock_ctx,
+            patch("ui.pages.connectors.callbacks.api_client.post") as mock_post,
+        ):
+            mock_ctx.triggered = [{"prop_id": ".n_clicks", "value": 1, "type": "", "index": ""}]
+            mock_ctx.triggered_id = {"type": "connector-run-scan", "connector_type": "github"}
+            mock_post.side_effect = ApiError(
+                409,
+                detail={"error": "scan_in_flight", "message": "A scan is already in flight."},
+                detail_error="scan_in_flight",
+                message="A scan is already in flight.",
+            )
+
+            alert, expand, scans = handle_run_scan([1])
+
+        assert expand is True
+        assert "A scan is already in flight." in _flatten_dash(alert)
 
 
 class TestConnectorSettingsLayout:

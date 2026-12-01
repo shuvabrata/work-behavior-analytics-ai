@@ -1442,6 +1442,47 @@ def handle_inline_toggle(
 
 
 @callback(
+    [
+        Output({"type": "connector-run-scan", "connector_type": ALL}, "disabled", allow_duplicate=True),
+        Output("run-scan-lockout", "disabled", allow_duplicate=True),
+    ],
+    Input({"type": "connector-run-scan", "connector_type": ALL}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def lock_run_scan(n_clicks: List[int | None]) -> tuple[List[bool], bool]:
+    """Disable Run Scan and start the lockout interval on a press.
+
+    A disabled ``dbc.Button`` cannot fire ``n_clicks``, so this lockout *is* the
+    prevention.  The lock is unconditional: a callback driven by ``n_clicks``
+    cannot know whether the POST it races succeeded, so a press that ends in a
+    409 also locks the button.  The lockout self-clears at ``SCAN_LOCKOUT_MS``.
+    """
+    if not callback_context.triggered or not any(n for n in n_clicks if n):
+        raise PreventUpdate
+    return [True for _ in n_clicks], False
+
+
+@callback(
+    [
+        Output({"type": "connector-run-scan", "connector_type": ALL}, "disabled", allow_duplicate=True),
+        Output("run-scan-lockout", "disabled", allow_duplicate=True),
+    ],
+    Input("run-scan-lockout", "n_intervals"),
+    State({"type": "connector-run-scan", "connector_type": ALL}, "id"),
+    prevent_initial_call=True,
+)
+def release_run_scan_lock(n_intervals: int | None, button_ids: List[Dict[str, Any]]) -> tuple[List[bool], bool]:
+    """Re-enable Run Scan and stop the lockout interval when it fires.
+
+    The definitive reset: no API call, and it cannot fail.
+    """
+    _ = n_intervals
+    if not callback_context.triggered:
+        raise PreventUpdate
+    return [False for _ in button_ids], True
+
+
+@callback(
     Output("connector-action-feedback", "children", allow_duplicate=True),
     Output("recent-actions-collapse", "is_open", allow_duplicate=True),
     Output("connector-scans-list", "children", allow_duplicate=True),
@@ -1520,6 +1561,14 @@ def handle_run_scan(n_clicks: List[int | None]) -> tuple[dbc.Alert | Any, bool |
         alert = handle_api_error(exc, "trigger a scan")
         return (alert, no_update, no_update)
     except ApiError as exc:
+        if exc.status_code == 409 and exc.detail_error == "scan_in_flight":
+            # Open the panel so the blocking scan is visible together with its
+            # Cancel button — the escape hatch from the 409.
+            return (
+                create_alert(exc.message, color="danger", class_name="mb-0"),
+                True,
+                no_update,
+            )
         return (
             create_alert(
                 f"Failed to trigger scan: {exc}",

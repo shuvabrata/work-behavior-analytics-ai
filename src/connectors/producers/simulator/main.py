@@ -1,0 +1,108 @@
+"""Simulator CLI: inspect, dump, generate."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import date
+from typing import TextIO
+
+from .inspect import render_report
+from .org.builder import BuildOptions, build_org
+from .scenario.loader import ScenarioError, load_scenario
+
+
+def emit(text: str = "", stream: TextIO | None = None) -> None:
+    target = stream if stream is not None else sys.stdout
+    target.write(text + "\n")
+
+
+def _parse_date(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected an ISO date, got {value!r}") from exc
+
+
+def _build_options(args: argparse.Namespace) -> BuildOptions:
+    return BuildOptions(
+        seed=getattr(args, "seed", None),
+        scale=getattr(args, "scale", None),
+        months=getattr(args, "months", None),
+        start=getattr(args, "start", None),
+        end=getattr(args, "end", None),
+    )
+
+
+def _run_inspect(args: argparse.Namespace) -> int:
+    scenario = load_scenario(args.scenario)
+    org = build_org(scenario, _build_options(args))
+    for line in render_report(scenario, org):
+        emit(line)
+    return 0
+
+
+def _run_unimplemented(command: str) -> int:
+    emit(f"{command} is not implemented yet", stream=sys.stderr)
+    return 2
+
+
+def _add_scenario_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--scenario",
+        default="acme-default",
+        help="scenario id to load (default: acme-default)",
+    )
+
+
+def _add_build_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--seed", type=int, default=None, help="override the scenario seed")
+    parser.add_argument("--months", type=int, default=None, help="override the window length")
+    parser.add_argument("--start", type=_parse_date, default=None, help="pin the window start")
+    parser.add_argument("--end", type=_parse_date, default=None, help="pin the window end")
+    parser.add_argument("--scale", type=float, default=None, help="scale headcount and volume")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="simulator",
+        description="Generate a synthetic organization and publish it as ActivitySignals.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    inspect_parser = subparsers.add_parser(
+        "inspect", help="print the resolved organization and predicted histogram"
+    )
+    _add_scenario_argument(inspect_parser)
+
+    dump_parser = subparsers.add_parser("dump", help="write the corpus to JSONL")
+    _add_scenario_argument(dump_parser)
+    _add_build_arguments(dump_parser)
+    dump_parser.add_argument("--out", default="-", help="output path (default: stdout)")
+
+    generate_parser = subparsers.add_parser(
+        "generate", help="generate the corpus and publish it to RabbitMQ"
+    )
+    _add_scenario_argument(generate_parser)
+    _add_build_arguments(generate_parser)
+    generate_parser.add_argument("--rate", type=float, default=100.0, help="signals per second")
+    generate_parser.add_argument(
+        "--dry-run", action="store_true", help="validate and report without publishing"
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "inspect":
+            return _run_inspect(args)
+        return _run_unimplemented(args.command)
+    except (ScenarioError, ValueError) as exc:
+        emit(str(exc), stream=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

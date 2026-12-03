@@ -177,7 +177,7 @@ Every test needs a marker — unmarked tests are silently skipped by
 | New tests | `pytest -m unit tests/test_simulation_generate.py -q` | all pass |
 | Typecheck | `mypy src/` | exit 0 |
 | Lint | `pylint src --score=y` | ≥ 10.0 |
-| Style | `flake8` | exit 0 |
+| Style | `flake8 src/connectors/producers/simulator/` | exit 0 (repo-wide `flake8` has ~1200 pre-existing violations outside this plan's scope; CI does not run it) |
 | Security | `bandit -c .bandit.yml -r src/ -lll` | exit 0 |
 | Compose valid | `docker compose config -q` | exit 0 |
 | Stack | `docker compose up -d` | all services healthy |
@@ -286,7 +286,8 @@ PYTHONPATH=src python -m connectors.producers.simulator.main inspect --scenario 
 **Verify**: the same with `--scenario acme-small` → a structurally different
 organization, headcount ≈ 60.
 
-**Verify**: `mypy src/` exit 0, `pylint src --score=y` ≥ 10.0, `flake8` exit 0.
+**Verify**: `mypy src/` exit 0, `pylint src --score=y` ≥ 10.0,
+`flake8 src/connectors/producers/simulator/` exit 0.
 
 **Gate**: report the `inspect` output for both scenarios. Confirm the
 organization is the one the environment document describes before generating
@@ -337,7 +338,20 @@ Requirements:
 
 `dump` writes the corpus to JSONL without publishing.
 
-**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0, `flake8`, `bandit` all clean.
+The CLI must also gain the `--arcs <id,id>` / `--no-arcs` flags that
+`docs/design/simulation-environment.md` §10 documents for `generate` and `dump`,
+once the narrative engine exists.
+
+Note for the scenario schema: Step 1 added defaulted organization fields beyond
+§4's examples (`shared_repositories`, `archived_repositories`, `projects`,
+`spaces`, `team_projects`, `team_space_rate`, `seniority_mix`,
+`product_manager_ratio`, `epics_per_project`, `initiatives`) plus
+`volume.files_touched_ratio`, `volume.github_issue_share`, and
+`volume.blogposts_per_page`. Step 4c must document them in §4 so the contract
+matches what the loader accepts.
+
+**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0,
+`flake8 src/connectors/producers/simulator/`, `bandit` all clean.
 
 **Verify**: dump a small corpus and check it is valid and internally consistent:
 
@@ -373,7 +387,8 @@ post-run DLQ check.
 
 The simulator must not call `set_sync_cursor` or touch `producer_sync_state`.
 
-**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0, `flake8`, `bandit` clean.
+**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0,
+`flake8 src/connectors/producers/simulator/`, `bandit` clean.
 
 **Verify** (stack up): publish a small corpus end to end and confirm the consumer
 drained it.
@@ -491,11 +506,15 @@ table pointing at `docs/design/simulation-environment.md`. Also add a line to th
 "Docker Compose services" table for the `simulation` service.
 
 Correct `docs/design/simulation-environment.md` if the implementation proved any
-documented number or detail wrong — the document describes the environment as
+documented number or detail wrong. Known at Step 1: §2's "~45 team spaces" and
+§9's "Space ~33 = 25 team + 8 cross-cutting" contradict each other (the build
+follows §9); §9's "~650 sprints, ~13 per project" is inconsistent with 57
+projects; and §4 does not yet list the scenario fields noted in Step 2. — the document describes the environment as
 built, so it must not drift from reality. Do **not** add plan references or
 `file:line` citations to it.
 
-**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0, `flake8`, `bandit` clean,
+**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0,
+`flake8 src/connectors/producers/simulator/`, `bandit` clean,
 `pytest -m unit tests -q` 0 failed.
 
 **Gate**: report the full verification table from 4b and the diff summary.
@@ -550,7 +569,8 @@ is worthless.
 
 ## Done criteria
 
-- [ ] `mypy src/` exits 0; `pylint src --score=y` ≥ 10.0; `flake8` exits 0
+- [ ] `mypy src/` exits 0; `pylint src --score=y` ≥ 10.0;
+      `flake8 src/connectors/producers/simulator/` exits 0
 - [ ] `bandit -c .bandit.yml -r src/ -lll` exits 0
 - [ ] `pytest -m unit tests -q` exits 0 with 0 failed and passed count ≥ Step 0 baseline
 - [ ] The new simulator tests fail if `BRANCH_OF` is emitted (non-vacuousness confirmed)
@@ -607,3 +627,34 @@ Stop and report if:
 - **Deferred:** a `verify` subcommand that queries the live sinks and asserts
   outcomes automatically. Deliberately not built; the full-fidelity run's manual
   verification queries are the substitute.
+
+## Execution record
+
+### Step 1 — 2026-12-03
+
+Baseline at `a9a92b64`: `pytest -m unit tests -q` 2923 passed, 2 skipped;
+`pylint src --score=y` 10.00/10; drift check against `1ae9b79d` empty.
+
+New package `src/connectors/producers/simulator/` (14 files: CLI, constants,
+scenario schema/loader, org model/traits/identity/builder, inspect, two
+scenarios). Nothing outside the in-scope list was modified.
+
+Evidence:
+
+- `inspect --scenario acme-default` → exit 0. 7 divisions, 45 teams, 532 people
+  (3 bots), 110 repositories, 57 projects, 33 spaces, 585 sprints; predicted
+  252,267 signals (github 209,942 / jira 31,077 / confluence 11,248).
+- `inspect --scenario acme-small` → exit 0. 1 division, 6 teams, 63 people,
+  12 repositories, 1 project, 1 space, 6 sprints; 13,254 signals.
+- `mypy src/` → no issues in 360 files. `pylint src` → 10.00/10.
+  `flake8 src/connectors/producers/simulator/` → exit 0.
+- `pytest -m unit tests -q` → 2923 passed, 2 skipped (equal to baseline).
+- Two `inspect` runs at the same seed are byte-identical; a different seed
+  changes names and ids. All randomness is `derive_rng(seed, purpose, key)`.
+
+Known deviations carried forward: the scenario schema gained defaulted fields
+beyond §4 (see Step 2); the environment document's §2/§9 space and sprint
+numbers disagree with each other (see Step 4c); the repo's headcount is 532
+against §9's ~510 (+4.3%, inside the 25% tolerance). Sprints render relative
+to `start`/`end` through `date.today()`, so the working-day and sprint counts
+shift with the run date unless the window is pinned.

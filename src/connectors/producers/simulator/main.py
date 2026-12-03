@@ -7,6 +7,8 @@ import sys
 from datetime import date
 from typing import TextIO
 
+from .dump import dump_corpus
+from .generate import generate_corpus
 from .inspect import render_report
 from .org.builder import BuildOptions, build_org
 from .scenario.loader import ScenarioError, load_scenario
@@ -42,6 +44,23 @@ def _run_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_dump(args: argparse.Namespace) -> int:
+    scenario = load_scenario(args.scenario)
+    org = build_org(scenario, _build_options(args))
+    selected = _selected_arcs(args)
+    corpus = generate_corpus(scenario, org, selected, args.no_arcs)
+    written = dump_corpus(corpus, args.out)
+    emit(f"Wrote {written} signals to {args.out}")
+    return 0
+
+
+def _selected_arcs(args: argparse.Namespace) -> list[str] | None:
+    value = getattr(args, "arcs", None)
+    if not value:
+        return None
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
 def _run_unimplemented(command: str) -> int:
     emit(f"{command} is not implemented yet", stream=sys.stderr)
     return 2
@@ -63,6 +82,18 @@ def _add_build_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--scale", type=float, default=None, help="scale headcount and volume")
 
 
+def _add_arc_arguments(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--arcs",
+        default=None,
+        help="comma-separated narrative arc ids to apply (default: all)",
+    )
+    group.add_argument(
+        "--no-arcs", action="store_true", help="disable every narrative arc"
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="simulator",
@@ -78,6 +109,7 @@ def _build_parser() -> argparse.ArgumentParser:
     dump_parser = subparsers.add_parser("dump", help="write the corpus to JSONL")
     _add_scenario_argument(dump_parser)
     _add_build_arguments(dump_parser)
+    _add_arc_arguments(dump_parser)
     dump_parser.add_argument("--out", default="-", help="output path (default: stdout)")
 
     generate_parser = subparsers.add_parser(
@@ -85,6 +117,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_scenario_argument(generate_parser)
     _add_build_arguments(generate_parser)
+    _add_arc_arguments(generate_parser)
     generate_parser.add_argument("--rate", type=float, default=100.0, help="signals per second")
     generate_parser.add_argument(
         "--dry-run", action="store_true", help="validate and report without publishing"
@@ -98,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "inspect":
             return _run_inspect(args)
+        if args.command == "dump":
+            return _run_dump(args)
         return _run_unimplemented(args.command)
     except (ScenarioError, ValueError) as exc:
         emit(str(exc), stream=sys.stderr)

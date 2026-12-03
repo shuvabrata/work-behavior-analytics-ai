@@ -658,3 +658,43 @@ numbers disagree with each other (see Step 4c); the repo's headcount is 532
 against §9's ~510 (+4.3%, inside the 25% tolerance). Sprints render relative
 to `start`/`end` through `date.today()`, so the working-day and sprint counts
 shift with the run date unless the window is pinned.
+
+### Step 2 — 2026-12-03
+
+Added `time/`, `text/`, `narratives/`, `generate/` (context, github, jira,
+confluence, corpus), `dump.py`, and a working `dump` CLI with `--arcs` /
+`--no-arcs`. Added the three test modules from the Test plan (15 tests).
+
+Evidence (acme-small, window pinned 2026-01-01 → 2026-06-30):
+
+- Dump: 64,739 signals, every line re-parses as `ActivitySignal`, 0 non-null
+  `ingestion_time`, 0 out-of-order `event_time`, relationship types exactly the
+  17 github / 10 jira / 8 confluence sets, 0 missing non-Branch targets, 0 WBA
+  ids, 0 `Branch` entities.
+- Determinism: two dumps byte-identical; `--seed 78` differs.
+- `inspect` now predicts signal counts: acme-default pinned total 621,648
+  (github 575,361 / jira 30,182 / confluence 16,105) — structural entities
+  match the dump exactly and File/Page/Blogpost within 0.1%.
+- `mypy src/` clean; `pylint src` 10.00/10; scoped `flake8` clean; `bandit`
+  clean; `pytest -m unit tests -q` 2938 passed, 2 skipped.
+
+Defects found in review and fixed: Jira `COMMENTED_ON` / `MENTIONS` were
+unreachable (every candidate was in the excluded actor set) — now drawn from the
+wider team/org pool and non-zero. `inspect` under-predicted File signals ~19x
+(and Page/Blogpost by the version factor) because it counted entities rather
+than signals.
+
+Accepted deviations, for the record:
+- Jira emits a `Team` entity signal per team so every `TEAM` edge target
+  resolves; the real Jira producer emits only the edges. GitHub already emits
+  Team signals, so the two merge on the team id.
+- `signal_id` is a deterministic UUID5 over the signal contents so same-seed
+  corpora are byte-identical; real producers leave the random default.
+- The roster is fixed for the whole window. The hiring-wave and attrition arcs
+  are expressed as volume multipliers (1.075 and 0.953, preserving the previous
+  40/532 and 25/532 activity deltas) and the `add_headcount` knob was removed
+  from the schema and engine. §6's "40 engineers join / 25 stop contributing"
+  wording must be corrected at 4c to describe activity ramps over a fixed
+  roster; tenure and onboarding analytics stay flat within a run.
+- Confluence page version counts are a deterministic 6/3/1 pattern rather than
+  random, so the predicted histogram is stable at small entity counts.

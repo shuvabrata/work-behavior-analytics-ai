@@ -9,21 +9,35 @@ from connectors.producers.simulator.scenario.schema import Scenario
 
 from .org.model import Org, Person
 from .org.traits import persona_distribution
+from .time.calendar import holiday_dates
 
 _SOURCE_ENTITY_ORDER: dict[str, tuple[str, ...]] = {
     "github": ("Repository", "Team", "Person", "Commit", "PullRequest", "Issue", "File"),
-    "jira": ("Project", "Initiative", "Epic", "Sprint", "Issue", "Person"),
+    "jira": ("Project", "Initiative", "Epic", "Sprint", "Issue", "Team", "Person"),
     "confluence": ("Space", "Page", "Blogpost", "Person"),
 }
 
+_FILES_PER_COMMIT = 2.5
+_VERSIONS_PER_PAGE = 1.5
 
-def working_days(start: date, end: date) -> int:
+
+def working_days(start: date, end: date, holidays: set[date] | None = None) -> int:
+    excluded = holidays or set()
     days = (end - start).days + 1
     count = 0
     for offset in range(max(0, days)):
-        if (start + timedelta(days=offset)).weekday() < 5:
+        day = start + timedelta(days=offset)
+        if day.weekday() < 5 and day not in excluded:
             count += 1
     return count
+
+
+def _predicted_repositories(scenario: Scenario, org: Org) -> int:
+    names = {repo.full_name for repo in org.repositories}
+    for narrative in scenario.narratives:
+        for effect in narrative.effects:
+            names.update(effect.create_repos)
+    return len(names)
 
 
 def _contributors(people: list[Person]) -> list[Person]:
@@ -33,24 +47,28 @@ def _contributors(people: list[Person]) -> list[Person]:
 def predicted_histogram(scenario: Scenario, org: Org) -> dict[str, dict[str, int]]:
     volume = scenario.volume
     contributors = len(_contributors(org.people))
-    days = working_days(org.window_start, org.window_end)
-    files_per_repo = sum(volume.files_per_repo) / 2.0
-    file_count = round(len(org.repositories) * files_per_repo * volume.files_touched_ratio)
+    days = working_days(
+        org.window_start, org.window_end, holiday_dates(scenario.temporal)
+    )
+    previous_logins = sum(
+        1 for person in org.people if person.identity.github_login_previous
+    )
 
     commits = round(volume.commits_per_engineer_day * contributors * days)
     pull_requests = round(volume.prs_per_engineer_day * contributors * days)
     issues = round(volume.issues_per_engineer_day * contributors * days)
     github_issues = round(issues * volume.github_issue_share)
-    pages = round(volume.pages_per_engineer_day * contributors * days)
+    page_definitions = round(volume.pages_per_engineer_day * contributors * days)
+    blog_definitions = round(page_definitions * volume.blogposts_per_page)
 
     github = {
-        "Repository": len(org.repositories),
+        "Repository": _predicted_repositories(scenario, org),
         "Team": len(org.teams),
-        "Person": len(org.people),
+        "Person": len(org.people) + previous_logins,
         "Commit": commits,
         "PullRequest": pull_requests,
         "Issue": github_issues,
-        "File": file_count,
+        "File": round(commits * _FILES_PER_COMMIT),
     }
     jira = {
         "Project": len(org.projects),
@@ -58,12 +76,13 @@ def predicted_histogram(scenario: Scenario, org: Org) -> dict[str, dict[str, int
         "Epic": round(scenario.organization.epics_per_project * len(org.projects)),
         "Sprint": len(org.sprints),
         "Issue": issues - github_issues,
+        "Team": len(org.teams),
         "Person": len(org.people),
     }
     confluence = {
         "Space": len(org.spaces),
-        "Page": pages,
-        "Blogpost": round(pages * volume.blogposts_per_page),
+        "Page": round(page_definitions * _VERSIONS_PER_PAGE),
+        "Blogpost": round(blog_definitions * _VERSIONS_PER_PAGE),
         "Person": len(org.people),
     }
     return {"github": github, "jira": jira, "confluence": confluence}

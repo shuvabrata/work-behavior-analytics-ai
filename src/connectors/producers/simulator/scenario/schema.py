@@ -164,7 +164,6 @@ class Effect(_StrictModel):
     id: str | None = None
     metric: str | None = None
     multiplier: float | None = None
-    add_headcount: int | None = None
     create_repos: list[str] = Field(default_factory=list)
     teams: list[str] = Field(default_factory=list)
     from_division: str | None = None

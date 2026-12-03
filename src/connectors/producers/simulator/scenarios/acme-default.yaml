@@ -241,7 +241,7 @@ narratives:
     name: "Hiring wave"
     window: {from_month: 3, to_month: 6}
     effects:
-      - {target: organization, metric: headcount, add_headcount: 40}
+      - {target: organization, metric: volume, multiplier: 1.075}
   - id: reorg
     name: "Reorg"
     window: {from_month: 4, to_month: 4}
@@ -257,7 +257,7 @@ narratives:
     name: "Attrition"
     window: {from_month: 5, to_month: 6}
     effects:
-      - {target: organization, metric: headcount, add_headcount: -25}
+      - {target: organization, metric: volume, multiplier: 0.953}
   - id: holiday-dip
     name: "Holiday dip"
     window: {from_month: 6, to_month: 6}

@@ -6,7 +6,7 @@
 > report — do not improvise. When done, update the status row for this plan
 > in `plans/README.md`.
 >
-> **Drift check (run first)**: `git diff --stat 472101d5..HEAD -- src/connectors/ src/common/activity_signal/ docker-compose.yml scripts/ tests/`
+> **Drift check (run first)**: `git diff --stat 1ae9b79d..HEAD -- src/connectors/ src/common/activity_signal/ docker-compose.yml tests/`
 > If any in-scope file changed since this plan was written, compare the
 > "Current state" excerpts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -18,7 +18,7 @@
 - **Risk**: MEDIUM
 - **Depends on**: none
 - **Category**: feature / developer tooling
-- **Planned at**: commit `472101d5`, 2026-12-01
+- **Planned at**: commit `1ae9b79d`, 2026-12-01
 
 ## Why this matters
 
@@ -30,12 +30,12 @@ Jira, and Confluence instance — which requires credentials, produces whatever 
 instance happens to contain, and cannot be shaped to test a specific analytical
 question.
 
-The previous approach (`simulation_deprecated/`) generated JSON and wrote it
-straight into Neo4j layer by layer. It is being replaced because it bypassed the
-entire pipeline: it never touched RabbitMQ, never wrote Elasticsearch, never wrote
-the activity timeline, and so never exercised any of the code that actually runs
-in production. Its generators were also unseeded in the later layers, so its
-output was not reproducible, and it had no tests.
+The previous approach generated JSON and wrote it straight into Neo4j layer by
+layer. It was replaced because it bypassed the entire pipeline: it never touched
+RabbitMQ, never wrote Elasticsearch, never wrote the activity timeline, and so
+never exercised any of the code that actually runs in production. Its generators
+were also unseeded in the later layers, so its output was not reproducible, and it
+had no tests.
 
 **What improves.** A simulator that behaves as a real producer: it emits
 `ActivitySignal` events to the `activity_signals` topic exchange with the same
@@ -169,13 +169,10 @@ Every test needs a marker — unmarked tests are silently skipped by
 - `Dockerfile.simulator` — new
 - `docker-compose.yml` — add the `simulation` service
 - `tests/test_simulation_*.py` — new test modules
-- `scripts/clear_all_data.sh` — remove its dependency on the simulation directory
-- `scripts/wipe_neo4j.py` — new, owning the Neo4j wipe
 - `docs/design/simulation-environment.md` — already written; correct it if the
   implementation proves a documented detail wrong
 - `CLAUDE.md` — add the environment doc to the reference-documents table and the
   simulator to the commands table
-- `simulation_deprecated/` — delete (Step 4)
 
 **Out of scope** (do NOT touch):
 - `src/common/activity_signal/models.py`. The schema is the contract; the
@@ -384,7 +381,7 @@ the three sinks were written before running the full scenario.
 
 ---
 
-### Step 4: Packaging, full-fidelity run, docs, and cleanup
+### Step 4: Packaging, full-fidelity run, and docs
 
 **4a — Docker and compose.**
 
@@ -459,34 +456,7 @@ docker compose exec -T postgres psql -U postgres -d postgres \
 **Verify**: `MATCH ()-[:BRANCH_OF]->() RETURN count(*)` → **0**. This is expected
 and correct; see "Relationship coverage" above.
 
-**4c — Fix the reset script.**
-
-`scripts/clear_all_data.sh` currently runs `cd "$PROJECT_ROOT/simulation/layer1"`
-and `python3 reset_db.py`. That path no longer exists, so the script fails today.
-Move the Neo4j wipe into `scripts/wipe_neo4j.py` (owned by `scripts/`, following
-the style of `scripts/clear_es_data.py`), and have `clear_all_data.sh` call it.
-The script must no longer reference any simulation directory.
-
-Keep the wipe's existing semantics: `CALL apoc.periodic.iterate` over
-`MATCH (n) RETURN n` / `DETACH DELETE n` in batches, and a typed `DELETE`
-confirmation before acting.
-
-**Verify**: `bash -n scripts/clear_all_data.sh` exit 0, and
-`grep -n "simulation" scripts/clear_all_data.sh` → no matches.
-
-**Verify** (stack up, and only if you are willing to lose the graph): run
-`scripts/clear_all_data.sh`, confirm Neo4j node count is 0 and the Postgres
-activity tables are empty.
-
-**4d — Delete the old simulation.**
-
-Delete `simulation_deprecated/` entirely. Git history preserves it.
-
-**Verify**: `git status --porcelain simulation_deprecated` shows the directory
-gone, and `grep -rn "simulation_deprecated" --include="*.py" --include="*.md"
---include="*.sh" --include="*.yml" .` returns no matches outside `.git/`.
-
-**4e — Documentation.**
+**4c — Documentation.**
 
 Add the simulator to `CLAUDE.md`: a row in the commands table for
 `docker compose run --rm simulation ...`, and a row in the reference-documents
@@ -501,8 +471,8 @@ built, so it must not drift from reality. Do **not** add plan references or
 **Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0, `flake8`, `bandit` clean,
 `pytest -m unit tests -q` 0 failed.
 
-**Gate**: report the full verification table from 4b, the reset-script checks from
-4c, and the diff summary. Confirm nothing outside the in-scope list was modified.
+**Gate**: report the full verification table from 4b and the diff summary.
+Confirm nothing outside the in-scope list was modified.
 
 ## Test plan
 
@@ -563,8 +533,6 @@ is worthless.
 - [ ] `MATCH ()-[:BRANCH_OF]->() RETURN count(*)` returns 0
 - [ ] No legacy-format node ids (`github_*`, `jira_*`, `confluence_*`) in Neo4j
 - [ ] `activity_signals_dlq` is empty after the run
-- [ ] `scripts/clear_all_data.sh` no longer references any simulation directory
-- [ ] `simulation_deprecated/` is deleted
 - [ ] `CLAUDE.md` documents the simulator command and the environment doc
 - [ ] No file outside the in-scope list modified
 - [ ] `plans/README.md` status row updated
@@ -590,8 +558,6 @@ Stop and report if:
 - The full-fidelity run's node counts differ from the environment document's §9
   table by more than roughly 25%. Either the document or the generator is wrong;
   report which and stop.
-- `scripts/clear_all_data.sh` cannot be made independent of the simulation
-  directory without changing its existing behaviour.
 
 ## Maintenance notes
 

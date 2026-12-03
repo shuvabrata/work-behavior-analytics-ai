@@ -112,16 +112,38 @@ The simulator must reproduce this exactly — do **not** add `BRANCH_OF`, even
 though seven catalog queries depend on it. Those queries are broken against real
 data too; hiding that would defeat the purpose of the simulator.
 
-### The consumer's ordering rule
+### The consumer's write semantics
+
+Property writes are **last-writer-wins**. Every `merge_*` function in
+`src/connectors/neo4j_db/models.py` builds a `SET` clause gated only on whether
+the incoming value is non-empty, never on whether it is newer than what is
+already on the node:
 
 ```python
-# src/connectors/consumers/sinks/neo4j_sink.py — _sync_timestamp docstring
-event_time > _last_event_time  → apply property updates
-event_time ≤ _last_event_time  → skip property updates (relationships still merged)
+# src/connectors/neo4j_db/models.py — merge_pull_request (same shape in every merge_*)
+if _has_value(props, 'state'):
+    set_clauses.append("pr.state = $state")
+...
+query = f"""
+MERGE (pr:PullRequest {{id: $id}})
+SET {', '.join(set_clauses)}
+RETURN pr
+"""
 ```
 
-So a corpus published out of chronological order leaves entities with **stale
-properties**. The corpus must therefore be sorted by `event_time` before
+There is **no `_last_event_time` guard**. (`docs/design/rabbitmq-design.md`
+describes one, but it was never implemented — the symbol appears nowhere in
+`src/`.) The only conditional-write nuance is stub-teardown display names, which
+use `coalesce(p._display_name, $...)` so an existing value wins; that is a
+fill-only rule, not an ordering rule.
+
+The consequence: whichever signal is **published last** decides a node's final
+property values, regardless of `event_time`. Relationships, by contrast, are
+additive (`merge_relationship`) and accumulate.
+
+So a corpus published out of chronological order leaves each entity holding the
+properties of whichever of its signals was published **last** — not necessarily
+its newest event. The corpus must therefore be sorted by `event_time` before
 publishing, globally, not per entity.
 
 ### Repo conventions that apply

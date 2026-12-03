@@ -562,12 +562,13 @@ docker compose run --rm simulation generate --scale 0.1 --months 1
 
 ### Clearing data between runs
 
-`generate` republishes the whole corpus and does not clear anything first. Neo4j
-upsert is idempotent on `event_time`, but relationships accumulate, so running
-twice against a dirty graph leaves the union of both runs. Clear the sinks first
-with the repository's reset script, which truncates the Postgres activity tables,
-flushes the RabbitMQ queues, deletes and recreates the Elasticsearch indexes, and
-wipes Neo4j.
+`generate` republishes the whole corpus and does not clear anything first.
+Replaying the same corpus in the same order is idempotent — each entity is merged
+on its id and ends at the same values — but **relationships accumulate**, so
+running twice against a dirty graph leaves the union of both runs. Clear the sinks
+first with the repository's reset script, which truncates the Postgres activity
+tables, flushes the RabbitMQ queues, deletes and recreates the Elasticsearch
+indexes, and wipes Neo4j.
 
 > **Republishing a different scenario without clearing is the main footgun.** Two
 > scenarios produce two different organizations with different entity ids, so the

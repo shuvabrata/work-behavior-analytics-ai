@@ -418,9 +418,14 @@ requirements file and the `CMD`. Keep `COPY src/connectors/ /app/connectors` and
 user.
 
 `docker-compose.yml`: add a `simulation` service modelled on `github-producer` —
-`env_file: .env`, `PYTHONPATH: /app`, `RABBITMQ_URL`, `LOG_DIR`, the `logs/simulation`
-volume, `depends_on: rabbitmq`, `restart: "no"`. It does **not** need
-`DATABASE_URL`, `API_SERVER`, or any `KEYCLOAK_*` variable.
+`env_file: .env`, `PYTHONPATH: /app`, `RABBITMQ_URL`, `API_SERVER:
+http://api:8000/`, `LOG_DIR`, the `logs/simulation` volume, `depends_on:
+rabbitmq`, `restart: "no"`. Set `API_SERVER` explicitly, as every other connector
+service in the file does (`github-producer` at `docker-compose.yml:311`, and the
+jira, confluence, and signal-consumer services likewise); the simulator reads it
+to build `connector_url`, and without it the host-relative default
+(`http://localhost:8000`) is wrong inside a container. It does **not** need
+`DATABASE_URL` or any `KEYCLOAK_*` variable.
 
 **Verify**: `docker compose config -q` exit 0.
 

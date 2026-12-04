@@ -17,12 +17,62 @@
 - **Priority**: P1
 - **Effort**: S
 - **Risk**: LOW
-- **Depends on**: none
+- **Depends on**: plans/070-neo4j-write-errors.md (discharged — 070 is DONE)
 - **Category**: bug
 - **Planned at**: commit `897aa479`, 2026-12-03
 - **Reviewed**: 2026-12-03 — the fix was reworked from a bounded retry to a
   single conflict-resolve; the plan was restructured test-first (TDD) on
   2026-12-04
+- **Status: DONE** (2026-12-04). Implemented after plan 070 landed and made the
+  write seam raise synchronously. All three steps observed; all gates green
+  (`pytest -m unit tests -q` 2946 passed, 2 skipped; the live race passes; the
+  non-vacuousness check confirmed the test fails with the handler disabled).
+  Files: `src/connectors/commons/person_cache.py`, `tests/test_person_cache.py`,
+  `tests/test_person_cache_concurrency.py`. Uncommitted in the working tree.
+- **Post-mortem**: the first dispatch was BLOCKED — the fix premise below proved
+  false and the plan's dependency on 070 was discovered mid-execution. Retained
+  for the record.
+
+## Post-mortem: the deferred-error premise (resolved)
+
+The Step-2 fix is premised on `merge_person` raising `ConstraintError`
+*synchronously* at the write. It does not. `merge_person`
+(`src/connectors/neo4j_db/models.py`) ends with a bare
+`session.run(query, **props)` and never consumes the result, so the Neo4j
+auto-commit driver defers the server error to the result cursor — it surfaces
+only on a later `.consume()`/`.single()` in that session, or is swallowed at
+session close as:
+
+```
+WARNING neo4j.session: Failed to consume outstanding auto-commit transaction
+result before closing session: {neo4j_code: Neo.ClientError.Schema.ConstraintValidationFailed} ...
+```
+
+`get_or_create_person` issues no query after `merge_person` before returning, so
+the error never surfaces inside it; a `try/except ConstraintError` wrapper there
+catches nothing. Observed in an executed two-thread race: both threads returned
+a distinct `(id, True)` phantom success and the `ConstraintError` appeared only
+as the session-close warning above. In production the error surfaces later
+inside `upsert_signal` and is nacked to the DLQ *after* `get_or_create_person`
+has already returned — which is the bug this plan set out to fix, so the plan
+cannot fix it from `person_cache.py`.
+
+The Step-1 unit tests pass only because they patch `merge_person` to raise
+synchronously — a condition the real driver does not produce; they will keep
+passing once 070 lands and 069's handler is added.
+
+**Resolution (done) — plans/070-neo4j-write-errors.md landed first.** Its Step 1
+replaced every bare `session.run(...)` in `models.py` with a consuming helper
+(`session.run(query, **params).consume()`), so a constraint violation now raises
+at the write seam. With `merge_person` raising there, this plan's catch/adopt
+works as written and no change to the design was needed. (This is the same
+driver behaviour 070 documents in its own "Current state".)
+
+One plan-text correction found in execution: the section-1b example provider ids
+used provider-scoped labels as `external_id` (`jira::Person::race-<uuid>`), which
+`wba_format` double-prefixes into `jira::Person::jira::Person::race-...`. The
+implemented test passes a bare `race-<uuid>` as `external_id` so the resolved ids
+are `jira::Person::race-<uuid>` / `confluence::Person::race-<uuid>` as intended.
 
 ## Why this matters
 
@@ -440,18 +490,18 @@ missing-symbol error:
 
 ## Done criteria
 
-- [ ] The Step-1 red was observed: `test_conflict_adopts_the_winning_email_owner`
+- [x] The Step-1 red was observed: `test_conflict_adopts_the_winning_email_owner`
       fails with a `ConstraintError` before Step 2
-- [ ] `pytest -m unit tests -q` exits 0 with the same or a higher passed count than
-      before this plan
-- [ ] `pytest -m "integration and neo4j" tests/test_person_cache_concurrency.py -q`
+- [x] `pytest -m unit tests -q` exits 0 with the same or a higher passed count than
+      before this plan (2946 passed, 2 skipped; baseline was 2938)
+- [x] `pytest -m "integration and neo4j" tests/test_person_cache_concurrency.py -q`
       passes with the stack up
-- [ ] The concurrency test fails when the conflict handler is disabled with a
+- [x] The concurrency test fails when the conflict handler is disabled with a
       temporary `raise` (non-vacuousness confirmed)
-- [ ] `mypy src/` exits 0; `pylint src --score=y` ≥ 10.0;
+- [x] `mypy src/` exits 0; `pylint src --score=y` ≥ 10.0;
       `bandit -c .bandit.yml -r src/ -lll` exits 0
-- [ ] No file outside the in-scope list is modified (`git status`)
-- [ ] `plans/README.md` status row updated
+- [x] No file outside the in-scope list is modified (`git status`)
+- [x] `plans/README.md` status row updated
 
 ## STOP conditions
 

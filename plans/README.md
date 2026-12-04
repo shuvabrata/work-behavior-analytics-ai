@@ -4,13 +4,18 @@ Index of plans in `plans/`. A completed plan is removed when it lands, so an abs
 
 | Plan | Title | Priority | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
-| 069 | Make Person creation race-safe across concurrent queue consumers | P1 | S | — | TODO |
-| 070 | Stop silently dropping Neo4j writes — ISO datetimes and merge errors | P1 | M | — | TODO |
-| 068 | Rebuild the simulation as a first-class ActivitySignal producer | P2 | XL | 069, 070 | BLOCKED at Step 3 — publisher built; live run exposed the two consumer defects fixed by 069/070. Resume Step 3 after both land |
+| 069 | Make Person creation race-safe across concurrent queue consumers | P1 | S | 070 | DONE — implemented, all gates green (unit 2946 passed; live race passes; non-vacuousness confirmed) |
+| 070 | Stop silently dropping Neo4j writes — ISO datetimes and merge errors | P1 | M | — | DONE |
+| 068 | Rebuild the simulation as a first-class ActivitySignal producer | P2 | XL | 069, 070 | IN PROGRESS — Steps 1–3 done (Step 3 on the sim stack, DLQ 0). Step 4 blocked on a throughput decision: consumer sustains ~11–12 signals/s, so acme-default (~622k) is ~15 h |
 
 ## Dependency notes
 
-- 068 Step 3 cannot pass its "DLQ empty" and sink-verification gates until 069
-  (Person email race) and 070 (Repository date parse + swallowed write errors)
-  are done. Resume `execute 068` at Step 3 afterwards.
-- 069 and 070 are independent and may land in either order; both are small.
+- 068 Step 3 can now proceed: 069 and 070 are both DONE. Resume
+  `execute 068` at Step 3.
+- **070 landed before 069 (why).** 069's fix catches `ConstraintError` around
+  `PersonCache._get_or_create_person_once`, but `merge_person` originally called
+  `session.run(...)` without consuming the result, so the driver deferred the
+  constraint error to session close and discarded it — the exception never
+  reached 069's `except`. 070's consuming `_execute` helper makes the write
+  raise at the seam, which is what let 069's catch/adopt work. The dependency is
+  discharged; 069 is implemented and green.

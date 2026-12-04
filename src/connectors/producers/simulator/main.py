@@ -9,8 +9,9 @@ from typing import TextIO
 
 from .dump import dump_corpus
 from .generate import generate_corpus
-from .inspect import render_report
+from .inspect import render_histogram, render_report
 from .org.builder import BuildOptions, build_org
+from .publish import PublishError, histogram, run_publish, validate_corpus
 from .scenario.loader import ScenarioError, load_scenario
 
 
@@ -51,6 +52,33 @@ def _run_dump(args: argparse.Namespace) -> int:
     corpus = generate_corpus(scenario, org, selected, args.no_arcs)
     written = dump_corpus(corpus, args.out)
     emit(f"Wrote {written} signals to {args.out}")
+    return 0
+
+
+def _run_generate(args: argparse.Namespace) -> int:
+    scenario = load_scenario(args.scenario)
+    org = build_org(scenario, _build_options(args))
+    corpus = generate_corpus(scenario, org, _selected_arcs(args), args.no_arcs)
+    if args.dry_run:
+        validated = validate_corpus(corpus)
+        emit(f"Validated {validated} signals (no connection made)")
+        for line in render_histogram(histogram(corpus)):
+            emit(line)
+        return 0
+    result = run_publish(corpus, args.rate, emit)
+    emit(
+        f"Published {result.published} signals in {result.elapsed_seconds:.1f}s "
+        f"({result.published / max(result.elapsed_seconds, 1e-9):.1f}/s)"
+    )
+    depths = ", ".join(
+        f"{name}={depth}" for name, depth in result.queue_depths.items()
+    )
+    emit(f"Queue depths after drain: {depths}")
+    if result.drain_seconds is None:
+        emit("WARNING: source queues did not drain before the timeout", stream=sys.stderr)
+    else:
+        emit(f"Drained in {result.drain_seconds:.1f}s")
+    emit(f"DLQ: {result.dlq_before} before, {result.dlq_after} after")
     return 0
 
 
@@ -133,10 +161,15 @@ def main(argv: list[str] | None = None) -> int:
             return _run_inspect(args)
         if args.command == "dump":
             return _run_dump(args)
+        if args.command == "generate":
+            return _run_generate(args)
         return _run_unimplemented(args.command)
     except (ScenarioError, ValueError) as exc:
         emit(str(exc), stream=sys.stderr)
         return 2
+    except PublishError as exc:
+        emit(str(exc), stream=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -733,3 +733,38 @@ Fix plans: `plans/069-person-merge-race.md` and
 Observed at stop: `github_queue 0`, `jira_queue 0`, `confluence_queue 0`,
 `activity_signals_dlq 20`. Partial run wrote ~3,043 activity-timeline rows,
 ~3,000 Neo4j signals, and Elasticsearch documents across the managed indexes.
+
+### Step 3 — resumed 2026-12-04 — COMPLETE
+
+After plans 069 and 070 landed, Step 3 was re-run on the **sim stack**
+(`docker compose -f docker-compose.yml -f docker-compose.sim.yml up -d --build`);
+the primary stack was stopped without `-v`. The consumer image was verified to
+contain the fixes before publishing (`grep -c "_execute"` → 22;
+`grep -c "substring($created_at, 0, 10)"` → 1).
+
+Evidence, all re-checked by the reviewer:
+
+- 33,325 signals published; `github_queue`, `jira_queue`, `confluence_queue` all
+  0; `activity_signals_dlq` 0 → 0; zero `[ERROR]` lines in the consumer log.
+- Neo4j: 16,308 canonical nodes; 0 legacy-format ids; 12 of 12 Repositories have
+  `created_at` (the 070 fix working end to end).
+- Elasticsearch: 18 managed indexes, 13,705 documents.
+- Postgres `activity_events`: 33,325 rows spanning the three-month window.
+- Gates: mypy clean, pylint 10.00/10, scoped flake8 clean, bandit clean,
+  `pytest -m unit tests -q` 2946 passed / 2 skipped.
+
+Two defects in Step 3's own code were found and fixed during the run:
+
+- `publish.py` `queue_depths` leaked one AMQP channel per poll, exhausting the
+  broker's 256-channel limit after ~21 minutes and crashing the publisher after
+  it had already published everything. Fixed by closing the channel in a
+  `finally` (and the connection only when it owns it). The DLQ check therefore
+  did not execute on this run; it was verified manually instead. Step 4's run
+  exercises the publisher's own drain/DLQ report for the first time.
+
+**Step 4 feasibility (measured, not estimated).** The consumer sustains
+~11–12 upserts/s (671 in 60 s, 1,271 in 120 s), so acme-small's 33,325 signals
+took ~50 minutes to drain — past the publisher's 30-minute drain timeout. At that
+rate the acme-default corpus (~622k signals) would take on the order of 15 hours.
+`docs/design/simulation-environment.md` §9's "tens of minutes" is wrong at this
+throughput and must be corrected in 4c, or the consumer's throughput addressed.

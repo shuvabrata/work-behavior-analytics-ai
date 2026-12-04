@@ -20,8 +20,9 @@
 - **Depends on**: none
 - **Category**: bug
 - **Planned at**: commit `897aa479`, 2026-12-03
-- **Reviewed**: 2026-12-03 — Step 1 reworked from a bounded retry to a single
-  conflict-resolve
+- **Reviewed**: 2026-12-03 — the fix was reworked from a bounded retry to a
+  single conflict-resolve; the plan was restructured test-first (TDD) on
+  2026-12-04
 
 ## Why this matters
 
@@ -159,7 +160,176 @@ Stack for the integration test: `docker compose up -d` must already be running
 
 ## Steps
 
-### Step 1: Resolve the email race by adopting the winning row
+This plan is written **test-first (TDD)**: write the failing tests, observe the
+failure, then implement. Do not write production code before Step 1's red is
+observed. The tests are written against the **public** `get_or_create_person`
+API and a fake session — never against an internal helper that does not exist
+yet — so the red is a real behavioural failure (a `ConstraintError` escaping the
+method), not an `AttributeError`.
+
+### Step 1: Write the failing tests
+
+#### 1a. Unit tests for the conflict path
+
+Append to `tests/test_person_cache.py` (keep the existing module-level
+`pytestmark = pytest.mark.unit`; add `from neo4j.exceptions import ConstraintError`
+to the imports). The tests call only the public method and inject the conflict by
+making the patched `merge_person` raise — this works against the **current**
+implementation (which has no handler), so the first test fails for the right
+reason.
+
+`provider="github"` with `account_id=None` is used deliberately: it skips step 4
+(the Atlassian account lookup, which issues two extra queries) so the session's
+`run` calls are exactly — email lookup, provider-id lookup, then the adoption
+re-read — in a short, assertable sequence.
+
+```python
+def test_conflict_adopts_the_winning_email_owner() -> None:
+    session = MagicMock()
+    session.run.side_effect = [
+        _SingleResult(None),                            # resolve: no owner yet
+        _SingleResult(None),                            # resolve: no node by id
+        _SingleResult({"id": "jira::Person::winner"}),  # adoption re-read
+    ]
+    cache = PersonCache()
+
+    with patch(
+        "connectors.commons.person_cache.merge_person",
+        side_effect=ConstraintError("email"),
+    ):
+        person_id, is_new = cache.get_or_create_person(
+            session, email="a@x.com", name="Alice",
+            provider="github", external_id="alice",
+        )
+
+    assert person_id == "jira::Person::winner"
+    assert is_new is False
+    assert cache._email_cache["a@x.com"] == "jira::Person::winner"
+    assert cache._provider_cache[("github", "alice")] == "jira::Person::winner"
+
+
+def test_conflict_with_no_owner_propagates() -> None:
+    session = MagicMock()
+    session.run.side_effect = [
+        _SingleResult(None),
+        _SingleResult(None),
+        _SingleResult(None),                            # adoption finds nothing
+    ]
+    cache = PersonCache()
+
+    with patch(
+        "connectors.commons.person_cache.merge_person",
+        side_effect=ConstraintError("email"),
+    ), pytest.raises(ConstraintError):
+        cache.get_or_create_person(
+            session, email="a@x.com", name="Alice",
+            provider="github", external_id="alice",
+        )
+
+
+def test_conflict_without_email_propagates() -> None:
+    session = MagicMock()
+    session.run.side_effect = [_SingleResult(None), _SingleResult(None)]
+    cache = PersonCache()
+
+    with patch(
+        "connectors.commons.person_cache.merge_person",
+        side_effect=ConstraintError("email"),
+    ), pytest.raises(ConstraintError):
+        cache.get_or_create_person(
+            session, email=None, name="Alice",
+            provider="github", external_id="alice",
+        )
+
+    email_queries = [c for c in session.run.call_args_list if "WHERE p.email" in c.args[0]]
+    assert email_queries == []
+
+
+def test_non_constraint_error_propagates() -> None:
+    session = MagicMock()
+    session.run.side_effect = [_SingleResult(None), _SingleResult(None)]
+    cache = PersonCache()
+
+    with patch(
+        "connectors.commons.person_cache.merge_person",
+        side_effect=ValueError("boom"),
+    ), pytest.raises(ValueError):
+        cache.get_or_create_person(
+            session, email="a@x.com", name="Alice",
+            provider="github", external_id="alice",
+        )
+```
+
+#### 1b. Live concurrency test
+
+Create `tests/test_person_cache_concurrency.py` with
+`pytestmark = [pytest.mark.integration, pytest.mark.neo4j]`.
+
+**The race must be forced, not hoped for.** A barrier placed *before* the two
+`get_or_create_person` calls synchronizes only their start: one thread then runs
+its whole sequence to commit while the other is still at its first query, the
+loser's step-3 email lookup finds the committed owner, and no conflict occurs —
+a green that passes with or without the fix. To make the conflict certain, the
+barrier goes **inside** the write seam: both threads must pass their "no owner
+exists" email lookup *before* either commits.
+
+Use a real Neo4j driver, but patch `person_cache.merge_person` with a wrapper
+that blocks on the barrier, then delegates to the real implementation:
+
+```python
+barrier = threading.Barrier(2)
+real_merge = models.merge_person
+
+def blocking_merge(session, person, relationships=None):
+    barrier.wait(timeout=10)      # both threads have passed the email lookup
+    return real_merge(session, person, relationships)
+```
+
+Wrap each thread's call in
+`patch("connectors.commons.person_cache.merge_person", side_effect=blocking_merge)`.
+Both threads then reach `merge_person` with "no owner" in hand, so the second
+commit violates `person_email` deterministically, every run.
+
+Test shape:
+
+- Connect with `neo4j.GraphDatabase.driver(settings.NEO4J_URI,
+  auth=(settings.NEO4J_USERNAME, settings.NEO4J_PASSWORD))` (follow the fixture
+  pattern in `tests/test_timestamp_properties.py`).
+- Use unique identifiers per run: an email like
+  `race-<uuid4>@test.invalid`, and provider ids `jira::Person::race-<uuid>`,
+  `confluence::Person::race-<uuid>`.
+- Two `PersonCache` instances (one per simulated queue task), one thread each,
+  each with its own session. Call `get_or_create_person` with `provider="jira"`
+  and `provider="confluence"`, **different** `account_id` values (each provider's
+  own id) and the same email — two distinct provider-scoped ids contending for one
+  email is exactly the race. Do not pass the same `account_id` to both, or step 4
+  of the resolution path (`_lookup_by_atlassian_account`) will deduplicate them
+  without a conflict.
+- Assert: both calls return without raising; both return the same `person_id`;
+  `MATCH (p:Person {email: $email}) RETURN count(p)` is exactly 1.
+- Clean up in a `finally`: `MATCH (p:Person) WHERE p.email = $email DETACH DELETE p`.
+- Run the whole two-thread body several times (e.g. `for _ in range(5)`) with a
+  fresh email each iteration — the forced race is deterministic, so repeated runs
+  double as a flake check.
+
+Both threads' `merge_person` calls must be reached for the barrier to release. If
+one thread raises before the seam, `barrier.wait(timeout=10)` breaks with
+`BrokenBarrierError` rather than hanging — report that as a harness failure, not a
+test failure.
+
+**Verify (Step 1 — observe the red)**:
+- `pytest -m unit tests/test_person_cache.py -q` → the four existing case names
+  plus the new ones; **`test_conflict_adopts_the_winning_email_owner` FAILS**
+  with a `ConstraintError` escaping the call. The other three new tests pass
+  already (they pin guard behaviour that the current code already satisfies) —
+  that is expected; only the adoption test is the new behaviour under test.
+- With the stack up (Neo4j on `localhost:7687`),
+  `pytest -m "integration and neo4j" tests/test_person_cache_concurrency.py -q`
+  → **FAILS**, with a `ConstraintError` surfacing from the second thread.
+
+Do not proceed until both are observed failing.
+
+### Step 2: Implement the conflict handler (make the tests pass)
 
 The fix is conflict resolution, not retrying: when a concurrent writer wins the
 `person_email` constraint, this task re-reads the email owner and adopts it. The
@@ -236,88 +406,42 @@ In `src/connectors/commons/person_cache.py`:
    caches after a successful `merge_person`, so an adopted owner starts from a
    clean resolve on the next signal.
 
-**Verify**: `pytest -m unit tests/test_person_cache.py -q` → all pass (existing
-tests must still pass unchanged).
-
-### Step 2: Unit tests for the conflict path
-
-Extend `tests/test_person_cache.py`. Inject the conflict by patching the
-instance's `_get_or_create_person_once` with `unittest.mock.patch.object` (or
-patch it on the class) — this leaves the `_once` body untouched:
-
-- **Adopts the owner on conflict**: patch `_get_or_create_person_once` with
-  `side_effect=ConstraintError("email")`, and let the session's email lookup
-  return an owner row (`_SingleResult({"id": "jira::Person::winner"})`). Assert
-  the public method returns `("jira::Person::winner", False)` and that
-  `cache._email_cache["a@x.com"]` is now that owner.
-- **Conflict with no owner propagates**: same `ConstraintError` side effect, but
-  the session's email lookup returns `_SingleResult(None)`. Assert
-  `ConstraintError` propagates (use `pytest.raises`).
-- **Empty email propagates**: call with `email=None` and
-  `side_effect=ConstraintError("email")`; assert `ConstraintError` propagates
-  and the owner lookup query is never issued (the empty-email guard).
-- **Non-constraint errors propagate**: patch it to raise `ValueError`; assert it
-  propagates.
-
-Keep `pytestmark = pytest.mark.unit` and the existing imports; import
-`ConstraintError` from `neo4j.exceptions`.
-
-**Verify**: `pytest -m unit tests/test_person_cache.py -q` → all pass, including
-4 new tests.
-
-### Step 3: Live concurrency test
-
-Create `tests/test_person_cache_concurrency.py` with
-`pytestmark = [pytest.mark.integration, pytest.mark.neo4j]`.
-
-Test shape:
-
-- Connect with `neo4j.GraphDatabase.driver(settings.NEO4J_URI,
-  auth=(settings.NEO4J_USERNAME, settings.NEO4J_PASSWORD))` (follow the fixture
-  pattern in `tests/test_timestamp_properties.py`).
-- Use unique identifiers per run: an email like
-  `race-<uuid4>@test.invalid`, and provider ids `jira::Person::race-<uuid>`,
-  `confluence::Person::race-<uuid>`.
-- Create two `PersonCache` instances (one per simulated queue task). Each thread
-  opens its own session and waits on a `threading.Barrier(2)` before calling
-  `get_or_create_person` with the same email and different `provider` /
-  `external_id`. Use `provider="jira"` and `provider="confluence"` with
-  **different** `account_id` values (e.g. each provider's own id) and the same
-  email — two distinct provider-scoped ids contending for one email is exactly
-  the race. Do not pass the same `account_id` to both, or step 4 of the
-  resolution path (`_lookup_by_atlassian_account`) will deduplicate them without
-  a conflict.
-- Assert: both calls return without raising; both return the same `person_id`;
-  `MATCH (p:Person {email: $email}) RETURN count(p)` is exactly 1.
-- Clean up in a `finally`: `MATCH (p:Person) WHERE p.email = $email DETACH DELETE p`.
-
-Because the two threads must actually overlap, keep the barrier immediately
-before the call and do not add sleeps inside the resolution.
-
-**Verify**: with the stack up,
+**Verify (Step 2 — observe the green)**:
+`pytest -m unit tests/test_person_cache.py -q` → all pass, including the four
+Step-1a tests (the adoption test now passes). Then, with the stack up,
 `pytest -m "integration and neo4j" tests/test_person_cache_concurrency.py -q`
 → 1 passed.
 
-### Step 4: Prove the test catches the bug
+### Step 3: Confirm the new tests are not vacuous
 
-Temporarily disable the conflict handler — add `raise` as the first statement of
-the `except ConstraintError:` block in the new public method — re-run the
-concurrency test, and confirm it FAILS with the constraint error surfacing from
-the second thread. Remove the temporary `raise` and re-run → passes. Report both
-observations.
+The Step-1 red already proves `test_conflict_adopts_the_winning_email_owner`
+fails without a handler. Confirm the live test does too — a green that would pass
+with or without the fix proves nothing. Temporarily add `raise` as the first
+statement of the `except ConstraintError:` block in the new public method,
+re-run the concurrency test, and confirm it FAILS with the constraint error
+surfacing from the second thread. Remove the temporary `raise` and re-run →
+passes. Report both observations.
 
 **Verify**: `grep -n "except ConstraintError:" src/connectors/commons/person_cache.py`
 → one match, and the line immediately after it is `if not email:` (not `raise`).
 
 ## Test plan
 
-New tests as described in Steps 2–3: adopt-the-owner, no-owner propagation,
-empty-email propagation, non-constraint propagation, and the two-thread live
-race. The live test is the regression guard for the exact DLQ failure; the unit
-tests pin the conflict-resolution contract.
+Tests are written first (Step 1) and drive the **public** `get_or_create_person`
+with a fake session, so the red is a real behavioural failure rather than a
+missing-symbol error:
+
+- Unit (`tests/test_person_cache.py`) — adopt-the-owner on conflict,
+  no-owner propagation, empty-email propagation, non-constraint propagation.
+  The first is the new behaviour and is red before Step 2; the other three pin
+  guard behaviour the current code already satisfies.
+- Integration (`tests/test_person_cache_concurrency.py`) — the two-thread live
+  race, red before Step 2 and the regression guard for the exact DLQ failure.
 
 ## Done criteria
 
+- [ ] The Step-1 red was observed: `test_conflict_adopts_the_winning_email_owner`
+      fails with a `ConstraintError` before Step 2
 - [ ] `pytest -m unit tests -q` exits 0 with the same or a higher passed count than
       before this plan
 - [ ] `pytest -m "integration and neo4j" tests/test_person_cache_concurrency.py -q`
@@ -339,8 +463,9 @@ Stop and report (do not improvise) if:
   provider id (assert this explicitly in the live test).
 - Fixing the race appears to require changing the consumer's concurrency model
   or the Neo4j schema — that is a different decision, report it.
-- The live test flakes because the two threads do not overlap; report the
-  observed behaviour rather than adding arbitrary sleeps.
+- The live test's barrier releases before both threads reach `merge_person`
+  (e.g. a `BrokenBarrierError`, or only one thread ever enters the seam) —
+  report the harness failure rather than weakening the test.
 
 ## Maintenance notes
 

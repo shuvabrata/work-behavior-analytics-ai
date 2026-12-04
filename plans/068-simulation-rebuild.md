@@ -698,3 +698,38 @@ Accepted deviations, for the record:
   roster; tenure and onboarding analytics stay flat within a run.
 - Confluence page version counts are a deterministic 6/3/1 pattern rather than
   random, so the predicted histogram is stable at small entity counts.
+
+### Step 3 — 2026-12-03 — BLOCKED on pipeline defects
+
+`publish.py` and the `generate` subcommand are implemented (`--rate`, progress,
+`--dry-run`, post-publish DLQ check, queue drain wait). Dry-run validates all
+33,325 acme-small signals. A live run was started at 50/s and stopped after
+3,061 signals when the per-run DLQ check condition was met.
+
+Two consumer-side defects were hit, both reproduced independently:
+
+1. **Person email uniqueness race.** The consumer runs one task per queue
+   concurrently (`asyncio.gather` in `connectors/consumers/main.py`). Two queue
+   tasks can both MERGE the same person by id and SET the same
+   `Person.email`, which the `person_email` UNIQUE constraint rejects. DLQ:
+   20 messages = 2 pre-existing test payloads + 9 `jira.Person` + 9
+   `confluence.Person`, each with `ConstraintValidationFailed ... already exists
+   with label 'Person' and property 'email'`.
+2. **Repository `created_at` never written.** `merge_repository` executes
+   `r.created_at = date($created_at)`, but the real GitHub producer passes the
+   API's full ISO datetime. Neo4j raises `22007 Text cannot be parsed to a
+   Date`. The Neo4j driver logs the failure at session close and the consumer
+   still acks the signal, so this is silent data loss, not a DLQ event:
+   306 of 317 Repository nodes have `created_at`; the 11 without are from the
+   simulated run, and the consumer logged `Upserted ... entity_type=Repository`
+   for each one immediately after the error.
+
+Per the plan's STOP condition, neither was worked around in the simulator: the
+simulator's Repository `created_at` mirrors the real producer.
+
+Fix plans: `plans/069-person-merge-race.md` and
+`plans/070-neo4j-write-errors.md`. Step 3 resumes once both land.
+
+Observed at stop: `github_queue 0`, `jira_queue 0`, `confluence_queue 0`,
+`activity_signals_dlq 20`. Partial run wrote ~3,043 activity-timeline rows,
+~3,000 Neo4j signals, and Elasticsearch documents across the managed indexes.

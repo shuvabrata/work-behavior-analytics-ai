@@ -9,7 +9,7 @@ Index of plans in `plans/`. A completed plan is removed when it lands, so an abs
 | 071 | Make simulated Confluence page versions chronological | P2 | S | — | DONE — 0 inverted on acme-small (396) and acme-default (4141); 7 new tests; unit 2953 passed |
 | 068 | Rebuild the simulation as a first-class ActivitySignal producer | P2 | XL | 069, 070 | Steps 1–3, 4a, 4c DONE (packaging, docs, README; Step 3 DLQ 0 on the sim stack). Step 4b DEFERRED — full acme-default run is ~15 h at the measured ~11–12 signals/s |
 | 073 | Stop Confluence persisting the epoch sentinel as entity data | P1 | M | — | DONE — uncommitted on `feature/epoch_date_time_fix`; unit 2987 passed; attributes and edge `timestamp` no longer carry the epoch |
-| 074 | Treat an unknown Confluence last-modified date as "fetch the body" | P1 | S | 073 | TODO |
+| 074 | Treat an unknown Confluence last-modified date as "fetch the body" | P1 | S | 073 | DONE — uncommitted on `feature/epoch_date_time_fix`; unit 2988 passed; gate reads `is not None`; new test drops to 0 body fetches under the pre-073 epoch fallback, so it pins the behaviour |
 | 075 | Compare interaction timestamps as datetimes, not strings | P2 | S | 073 | TODO |
 | 076 | Tell "the source has no date" apart from "we asked for the wrong field" | P1 | M | 073 | TODO — dependency re-pointed, see note |
 | 077 | Make the Elasticsearch `event_time` field tolerate a malformed value | P3 | S | — | TODO |

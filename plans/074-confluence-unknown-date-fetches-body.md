@@ -43,7 +43,7 @@ the permanent skip.
 
 ## Current state
 
-`src/connectors/producers/confluence/main.py:768-789` (inside the per-content
+`src/connectors/producers/confluence/main.py:780-801` (inside the per-content
 loop):
 
 ```python
@@ -106,8 +106,8 @@ tested** rather than an accident of falsy-string handling.
 
 **In scope** (the only files you should modify):
 - `src/connectors/producers/confluence/main.py`
-- `tests/producers/confluence/test_event_time.py` (add the regression test here;
-  it already owns the Confluence date-logic tests)
+- `tests/producers/confluence/test_confluence_main.py` (add the regression test
+  here; it already drives `process_account` end-to-end — see Step 2)
 
 **Out of scope** (do NOT touch, even though they look related):
 - `_content_last_updated_at` / `_content_created_at` — plan 073 already changed
@@ -153,50 +153,127 @@ different, still-valid limitation.
 
 ### Step 2: Add the regression test
 
-Add a test to `tests/producers/confluence/test_event_time.py` proving the gate
-fetches the body when the date is unknown.
+Add a test to `tests/producers/confluence/test_confluence_main.py` proving the
+gate **fetches the body when the date is unknown**, and that it still **skips**
+the body for a page whose date is known and older than the sync cursor.
 
-The gate lives inline inside a long async loop, so do **not** try to unit-test
-the loop directly. Instead test the two pure pieces the gate is built from, and
-assert the decision they imply:
+Do **not** test the pure helpers in isolation. A test that just asserts
+`_parse_datetime("") is None` (or restates the gate's own `if` expression) passes
+whether or not Step 1's edit is present, so it protects nothing. The gate's
+decision is observable directly: `process_account` calls `_publish_content_signal`,
+which calls the module-global `fetch_page_body` (see `main.py:663`). That global
+is monkeypatchable, so counting its calls is an exact read of the gate's verdict.
+
+The existing `test_process_account_publishes_space_content_and_person_signals`
+(`tests/producers/confluence/test_confluence_main.py:145-252`) already drives the
+whole scan end-to-end and stubs every dependency. Copy its shape, and note two
+things it establishes that your test relies on:
+
+- `monkeypatch.setattr(confluence_main, "fetch_page_body", Mock(return_value="<p>Hello</p>"))`
+  (line 194) — keep a handle on that `Mock` so you can inspect `call_count`.
+- `get_sync_cursor` is stubbed with `AsyncMock(return_value=None)`
+  (line 153), i.e. no prior cursor. To exercise the *skip* path you must instead
+  return a **recent** cursor so `body_last_synced_at` is well-defined.
+
+Add this test to `tests/producers/confluence/test_confluence_main.py` (the file
+already carries `pytestmark = pytest.mark.unit` at line 22 and imports
+`process_account`, so no marker or import change is needed):
 
 ```python
-class TestUnknownDateFetchesBody:
-    def test_unknown_last_modified_parses_to_none(self):
-        """An unset last_updated_at must parse to None, not to a sentinel date."""
-        from connectors.producers.confluence.main import (
-            _content_last_updated_at,
-            _parse_datetime,
-        )
-        content = {"id": "page-unknown"}
-        assert _content_last_updated_at(content) == ""
-        assert _parse_datetime(_content_last_updated_at(content)) is None
+@pytest.mark.asyncio
+async def test_process_account_fetches_body_for_undated_page_but_skips_old_dated_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The body-fetch gate must treat an unknown date as "fetch", not "old"."""
+    from connectors.producers.confluence import main as confluence_main
 
-    def test_none_date_does_not_justify_skipping(self):
-        """The gate's guard must be False for an unknown date."""
-        from connectors.producers.confluence.main import _parse_datetime
-        from datetime import datetime, timezone
-        body_last_synced_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        last_mod_dt = _parse_datetime("")
-        assert last_mod_dt is None
-        assert not (last_mod_dt is not None and last_mod_dt < body_last_synced_at)
+    cursor = datetime(2026, 6, 1, tzinfo=timezone.utc)
+
+    publisher = Mock()
+    publisher.publish = AsyncMock()
+    monkeypatch.setattr(confluence_main, "get_sync_cursor", AsyncMock(return_value=cursor))
+    monkeypatch.setattr(confluence_main, "set_sync_cursor", AsyncMock())
+    monkeypatch.setattr(
+        confluence_main,
+        "get_spaces",
+        AsyncMock(return_value=[{"key": "ENG", "name": "Engineering", "type": "global"}]),
+    )
+    monkeypatch.setattr(
+        confluence_main,
+        "get_space_pages",
+        AsyncMock(
+            return_value=[
+                {
+                    "id": "undated-1",
+                    "type": "page",
+                    "title": "Undated Page",
+                    "status": "current",
+                    "space": {"key": "ENG"},
+                },
+                {
+                    "id": "old-1",
+                    "type": "page",
+                    "title": "Old Dated Page",
+                    "status": "current",
+                    "space": {"key": "ENG"},
+                    "version": {"number": 1, "when": "2026-01-01T00:00:00Z"},
+                },
+            ]
+        ),
+    )
+    fetch_body = Mock(return_value="<p>Hello</p>")
+    monkeypatch.setattr(confluence_main, "fetch_page_body", fetch_body)
+    monkeypatch.setattr(confluence_main, "get_comments", AsyncMock(return_value=[]))
+    monkeypatch.setattr(confluence_main, "get_likes", AsyncMock(return_value=[]))
+    monkeypatch.setattr(confluence_main, "get_user_details_async", AsyncMock(return_value={}))
+
+    await process_account(
+        publisher,
+        Mock(),
+        {
+            "id": 7,
+            "url": "https://example.atlassian.net",
+            "email": "test@example.com",
+            "api_token": "token123",
+            "include_spaces": [],
+            "exclude_spaces": [],
+            "enabled": True,
+        },
+    )
+
+    # Undated page: gate must fetch. Old dated page: gate must skip.
+    assert fetch_body.call_count == 1
+    assert fetch_body.call_args.args[1] == "undated-1"
 ```
 
-Import the symbols at module top alongside the existing imports if that matches
-the file's style; the inline imports above are acceptable only if the module top
-already imports from the same path (it does — see lines 16-23).
+Three details, all verified against the live tree:
 
-**Verify**: `pytest -m unit tests/producers/confluence/test_event_time.py -q` → all pass, including the two new tests
+- The cursor `2026-06-01` is *after* `version.when = 2026-01-01`, so the dated
+  page satisfies `last_mod_dt < body_last_synced_at` and is skipped. The undated
+  page parses to `None`, so it is fetched. The count `1` therefore fails if the
+  gate regresses to treating unknown as old (it would become `0`).
+- `fetch_page_body(confluence, content_id)` — the content id is the **second**
+  positional arg (`main.py:664` calls it as `fetch_page_body, confluence, content_id`
+  inside `asyncio.to_thread`), hence `call_args.args[1]`.
+- Do not assert on `get_lookback_days`; the cursor stub above overrides the
+  lookback-derived default, so the test does not depend on that env var.
+
+**Verify**: `pytest -m unit tests/producers/confluence/test_confluence_main.py -q` → all pass, including the new test
 
 ## Test plan
 
-- **New tests** in `tests/producers/confluence/test_event_time.py`, class
-  `TestUnknownDateFetchesBody`:
-  - An unset `last_updated_at` yields `""` and parses to `None`.
-  - `None` does not satisfy the skip guard.
-- **Structural pattern**: the existing `TestContentEventTime` class in the same
-  file (plain asserts, no fixtures).
-- **Verification**: `pytest -m unit tests/producers/confluence/test_event_time.py -q`
+- **New test** in `tests/producers/confluence/test_confluence_main.py`:
+  `test_process_account_fetches_body_for_undated_page_but_skips_old_dated_page`.
+  It drives the real `process_account` loop with a recent sync cursor and two
+  pages — one undated, one dated older than the cursor — and asserts
+  `fetch_page_body.call_count == 1` (undated fetched) plus which content id was
+  fetched. That single assertion is what catches a reintroduced permanent skip;
+  it fails with `0` if the gate ever treats an unknown date as "old".
+- **Structural pattern**: the existing
+  `test_process_account_publishes_space_content_and_person_signals` at
+  `tests/producers/confluence/test_confluence_main.py:145-252` — same monkeypatch
+  set, same three-argument `process_account` call.
+- **Verification**: `pytest -m unit tests/producers/confluence/test_confluence_main.py -q`
   → all pass; then `pytest -m unit tests -q` → no regressions.
 
 ## Done criteria
@@ -204,7 +281,12 @@ already imports from the same path (it does — see lines 16-23).
 Machine-checkable. ALL must hold:
 
 - [ ] `pytest -m unit tests -q` exits 0
-- [ ] `pytest -m unit tests/producers/confluence/test_event_time.py -q` exits 0 and includes the new tests
+- [ ] `pytest -m unit tests/producers/confluence/test_confluence_main.py -q` exits 0 and includes the new test
+- [ ] The new test genuinely guards the gate: temporarily forcing
+      `fetch_body = False` when `last_mod_dt is None` must make
+      `fetch_body.call_count == 1` fail. Confirm this by hand once, then restore.
+      (Reverting Step 1's `is not None` alone will **not** fail the test — that
+      edit is a behaviour-preserving no-op; see Step 1.)
 - [ ] `grep -n 'if last_mod_dt is not None and last_mod_dt < body_last_synced_at' src/connectors/producers/confluence/main.py` returns a match
 - [ ] `mypy src/` exits 0
 - [ ] `pylint src --score=y` reports ≥ 10.0
@@ -216,15 +298,17 @@ Machine-checkable. ALL must hold:
 
 Stop and report back (do not improvise) if:
 
-- The code at `main.py:768-789` doesn't match the excerpt (the codebase has
+- The code at `main.py:780-801` doesn't match the excerpt (the codebase has
   drifted, or plan 073 was not applied — this plan **depends on** 073; if
   `_content_last_updated_at` still returns `_EPOCH.isoformat()`, stop and report
   that 073 is a prerequisite).
 - A step's verification fails twice after a reasonable fix attempt.
+- The new test's `fetch_body.call_count` is `2` (both pages fetched) — that means
+  the dated page is not being skipped, and the test is not exercising the skip
+  path; report the observed `version.when` parsing rather than loosening the
+  assertion.
 - You find a second place that gates on `_content_last_updated_at` and would
   also need the same treatment — report it rather than editing it.
-- The regression test passes but for the wrong reason (e.g. `_parse_datetime`
-  starts returning the epoch instead of `None`) — report the discrepancy.
 
 ## Maintenance notes
 
@@ -235,7 +319,10 @@ Stop and report back (do not improvise) if:
   every scan. If a real Confluence instance has many undated pages this raises
   scan cost — that is the correct trade (correct edges over a silent drop), but
   it is worth watching the scan duration metric after deploy.
-- **Reviewer should scrutinise**: that the change is genuinely
-  `and` → `is not None and`, with no other logic altered.
+- **Reviewer should scrutinise**: that the gate fetches when `last_mod_dt is
+  None` and skips only for a known date older than the cursor, and that the new
+  test's `fetch_body.call_count == 1` assertion is what pins it. Note the Step 1
+  `and` → `is not None and` edit is behaviour-preserving on its own; the real
+  protection is the test.
 - **Deferred**: pages already processed under the old behaviour will only gain
   their body-derived edges on the next scan after this lands.

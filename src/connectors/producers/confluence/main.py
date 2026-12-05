@@ -795,8 +795,11 @@ async def process_account(
             # signal (body relationships dropped), which the activity timeline
             # writer treats as a new event/action set. Subsequent incremental scans
             # are stable because the stored signal already reflects the reduced set.
+            # An unknown last-modified date means we cannot prove the page is
+            # unchanged, so we must fetch its body.  Treating unknown as "old"
+            # would permanently drop body-derived MENTIONS/REFERENCES edges.
             fetch_body = True
-            if last_mod_dt and last_mod_dt < body_last_synced_at:
+            if last_mod_dt is not None and last_mod_dt < body_last_synced_at:
                 fetch_body = False
                 logger.debug(f"Skipping body fetch for content {content.get('id')} because its last modified date {last_mod_dt} is before the body sync cursor {body_last_synced_at}")
                 

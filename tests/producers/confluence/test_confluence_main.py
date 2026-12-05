@@ -252,6 +252,72 @@ async def test_process_account_publishes_space_content_and_person_signals(monkey
     assert "REACTED_TO" in relationship_types
 
 
+@pytest.mark.asyncio
+async def test_process_account_fetches_body_for_undated_page_but_skips_old_dated_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The body-fetch gate must treat an unknown date as "fetch", not "old"."""
+    from connectors.producers.confluence import main as confluence_main
+
+    cursor = datetime(2026, 6, 1, tzinfo=timezone.utc)
+
+    publisher = Mock()
+    publisher.publish = AsyncMock()
+    monkeypatch.setattr(confluence_main, "get_sync_cursor", AsyncMock(return_value=cursor))
+    monkeypatch.setattr(confluence_main, "set_sync_cursor", AsyncMock())
+    monkeypatch.setattr(
+        confluence_main,
+        "get_spaces",
+        AsyncMock(return_value=[{"key": "ENG", "name": "Engineering", "type": "global"}]),
+    )
+    monkeypatch.setattr(
+        confluence_main,
+        "get_space_pages",
+        AsyncMock(
+            return_value=[
+                {
+                    "id": "undated-1",
+                    "type": "page",
+                    "title": "Undated Page",
+                    "status": "current",
+                    "space": {"key": "ENG"},
+                },
+                {
+                    "id": "old-1",
+                    "type": "page",
+                    "title": "Old Dated Page",
+                    "status": "current",
+                    "space": {"key": "ENG"},
+                    "version": {"number": 1, "when": "2026-01-01T00:00:00Z"},
+                },
+            ]
+        ),
+    )
+    fetch_body = Mock(return_value="<p>Hello</p>")
+    monkeypatch.setattr(confluence_main, "fetch_page_body", fetch_body)
+    monkeypatch.setattr(confluence_main, "get_comments", AsyncMock(return_value=[]))
+    monkeypatch.setattr(confluence_main, "get_likes", AsyncMock(return_value=[]))
+    monkeypatch.setattr(confluence_main, "get_user_details_async", AsyncMock(return_value={}))
+
+    await process_account(
+        publisher,
+        Mock(),
+        {
+            "id": 7,
+            "url": "https://example.atlassian.net",
+            "email": "test@example.com",
+            "api_token": "token123",
+            "include_spaces": [],
+            "exclude_spaces": [],
+            "enabled": True,
+        },
+    )
+
+    # Undated page: gate must fetch. Old dated page: gate must skip.
+    assert fetch_body.call_count == 1
+    assert fetch_body.call_args.args[1] == "undated-1"
+
+
 def _http_error(status: int) -> requests.exceptions.HTTPError:
     response = requests.Response()
     response.status_code = status

@@ -19,6 +19,7 @@ DEFAULT_RABBITMQ_URL = "amqp://guest:guest@localhost:5672/"
 DLQ_NAME = "activity_signals_dlq"
 SOURCE_QUEUES: tuple[str, ...] = ("github_queue", "jira_queue", "confluence_queue")
 _POLL_SECONDS = 5.0
+_PROGRESS_SECONDS = 2.0
 _DRAIN_TIMEOUT_SECONDS = 1800.0
 
 
@@ -79,7 +80,9 @@ async def _publish_all(
 ) -> float:
     started = time.monotonic()
     interval = 1.0 / rate if rate > 0 else 0.0
-    progress_every = max(1, min(1000, len(signals) // 20))
+    total = len(signals)
+    emit(f"Publishing {total} signals at {rate:g}/s...")
+    last_progress = started
     async with RabbitMQPublisher(rabbitmq_url()) as publisher:
         for index, signal in enumerate(signals, start=1):
             await publisher.publish(signal)
@@ -88,8 +91,15 @@ async def _publish_all(
                 delay = target - time.monotonic()
                 if delay > 0:
                     await asyncio.sleep(delay)
-            if index % progress_every == 0 or index == len(signals):
-                emit(f"Published {index}/{len(signals)}")
+            now = time.monotonic()
+            if now - last_progress >= _PROGRESS_SECONDS or index == total:
+                elapsed = now - started
+                percent = 100.0 * index / total if total else 100.0
+                emit(
+                    f"Published {index}/{total} ({percent:.1f}%) — "
+                    f"{index / max(elapsed, 1e-9):.1f}/s"
+                )
+                last_progress = now
     return time.monotonic() - started
 
 

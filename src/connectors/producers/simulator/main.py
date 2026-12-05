@@ -4,20 +4,26 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from datetime import date
 from typing import TextIO
+
+from common.activity_signal.models import ActivitySignal
 
 from .dump import dump_corpus
 from .generate import generate_corpus
 from .inspect import render_histogram, render_report
 from .org.builder import BuildOptions, build_org
+from .org.model import Org
 from .publish import PublishError, histogram, run_publish, validate_corpus
 from .scenario.loader import ScenarioError, load_scenario
+from .scenario.schema import Scenario
 
 
 def emit(text: str = "", stream: TextIO | None = None) -> None:
     target = stream if stream is not None else sys.stdout
     target.write(text + "\n")
+    target.flush()
 
 
 def _parse_date(value: str) -> date:
@@ -37,6 +43,22 @@ def _build_options(args: argparse.Namespace) -> BuildOptions:
     )
 
 
+def _generate_with_progress(
+    scenario: Scenario, org: Org, args: argparse.Namespace
+) -> list[ActivitySignal]:
+    months = (org.window_end.year - org.window_start.year) * 12 + (
+        org.window_end.month - org.window_start.month
+    )
+    emit(
+        f"Generating corpus for scenario '{scenario.scenario.id}' "
+        f"(seed {org.seed}, {months} months)..."
+    )
+    started = time.monotonic()
+    corpus = generate_corpus(scenario, org, _selected_arcs(args), args.no_arcs)
+    emit(f"Generated {len(corpus)} signals in {time.monotonic() - started:.1f}s")
+    return corpus
+
+
 def _run_inspect(args: argparse.Namespace) -> int:
     scenario = load_scenario(args.scenario)
     org = build_org(scenario, _build_options(args))
@@ -48,8 +70,7 @@ def _run_inspect(args: argparse.Namespace) -> int:
 def _run_dump(args: argparse.Namespace) -> int:
     scenario = load_scenario(args.scenario)
     org = build_org(scenario, _build_options(args))
-    selected = _selected_arcs(args)
-    corpus = generate_corpus(scenario, org, selected, args.no_arcs)
+    corpus = _generate_with_progress(scenario, org, args)
     written = dump_corpus(corpus, args.out)
     emit(f"Wrote {written} signals to {args.out}")
     return 0
@@ -58,7 +79,7 @@ def _run_dump(args: argparse.Namespace) -> int:
 def _run_generate(args: argparse.Namespace) -> int:
     scenario = load_scenario(args.scenario)
     org = build_org(scenario, _build_options(args))
-    corpus = generate_corpus(scenario, org, _selected_arcs(args), args.no_arcs)
+    corpus = _generate_with_progress(scenario, org, args)
     if args.dry_run:
         validated = validate_corpus(corpus)
         emit(f"Validated {validated} signals (no connection made)")

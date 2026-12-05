@@ -831,3 +831,12 @@ entity ids are structural; and the reset path is `down -v` with both `-f` flags.
 It also records that `scripts/clear_all_data.sh` cannot reset the simulation
 stack: its PostgreSQL step is hardwired to the base compose file and stops
 partway under `set -euo pipefail` after wiping Neo4j over the host port.
+
+Follow-up: `generate` looked hung on acme-default. Corpus generation is silent
+and takes ~93 s, and publish progress printed every `len(signals) // 20` signals
+(31,073 for the default corpus), so the first line arrived about five minutes
+in — and `emit` did not flush, so piped output could lag further. `emit` now
+flushes, both `generate` and `dump` announce the generation phase and print its
+duration, and publish progress is time-based (every ~2 s) with a lead line
+naming the total and rate. A stubbed-clock unit test in
+`tests/test_simulation_publish.py` covers the publish path.

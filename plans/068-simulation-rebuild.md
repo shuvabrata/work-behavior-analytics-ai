@@ -812,3 +812,22 @@ sim-stack `run` was verified instead.
 
 Remaining done-criteria not met: the full-fidelity run's sink counts, the
 collaboration-network edge check, and the §9 node-count comparison.
+
+Follow-up: the `simulation` service was a plain service, so every `docker compose
+up -d` started it, ran its default `inspect`, and left a dead container. It now
+carries `profiles: ["simulation"]`, so `up` skips it while
+`docker compose run --rm simulation ...` is unaffected (verified: `up` output and
+`ps -a` no longer list it; `run ... inspect` still exits 0). The README notes the
+profile. `restart: "no"` plus a default `inspect` command means it can never
+publish on its own.
+
+Follow-up: the simulator README gained a "Re-running and resetting" section —
+re-runs merge rather than truncate (Neo4j by id with last-writer-wins
+properties, Elasticsearch by canonical id, timeline deduped on
+`(source, entity_type, entity_id, event_time, content_hash)`); an identical
+re-run is only idempotent with a pinned window, because an unpinned one shifts
+with the run date; a second scenario or seed blends into the first because
+entity ids are structural; and the reset path is `down -v` with both `-f` flags.
+It also records that `scripts/clear_all_data.sh` cannot reset the simulation
+stack: its PostgreSQL step is hardwired to the base compose file and stops
+partway under `set -euo pipefail` after wiping Neo4j over the host port.

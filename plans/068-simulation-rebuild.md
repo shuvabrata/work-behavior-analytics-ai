@@ -768,3 +768,47 @@ took ~50 minutes to drain — past the publisher's 30-minute drain timeout. At t
 rate the acme-default corpus (~622k signals) would take on the order of 15 hours.
 `docs/design/simulation-environment.md` §9's "tens of minutes" is wrong at this
 throughput and must be corrected in 4c, or the consumer's throughput addressed.
+
+### Step 4a + 4c — 2026-12-05 — COMPLETE (4b deferred)
+
+Packaging: `requirements.simulator.txt` (aio-pika, pydantic, pyyaml, requests —
+`requests` because `common/logger.py` imports it), `Dockerfile.simulator`, and
+the `simulation` compose service. Verified by the reviewer:
+`docker compose config -q` and the sim-stack variant both exit 0, and
+`docker compose -f docker-compose.yml -f docker-compose.sim.yml run --rm --no-deps
+simulation inspect --scenario acme-small` produces the expected org report.
+
+The Dockerfile needs `ENTRYPOINT ["python", "-m", "connectors.producers.simulator.main"]`
+with a default `CMD`: a bare `CMD` is replaced by `docker compose run`'s
+arguments rather than appended to, which made `run ... inspect` fail with
+`exec: "inspect": executable file not found in $PATH`.
+
+Documentation: `CLAUDE.md` gained the commands row, the services-table row, and
+the reference-documents row. `docs/design/simulation-environment.md` was
+corrected on five points — the §2/§9 space contradiction, the §9 sprint count,
+§6's joiners/leavers wording (now volume multipliers over a fixed roster, with
+the §11 promise table aligned), the §4 scenario-key tables, and §9's throughput
+figure (~11–12 signals/s, ~15 hours for acme-default). Reviewer checked the
+edits contain no plan references, no `file:line` citations, and no
+meta-explanations.
+
+`src/connectors/producers/simulator/README.md` (60 lines) documents what the
+simulator is, the sim-stack up/down commands with the shared-port and `down -v`
+warnings, the three subcommands plus the host-side invocation, the two scenarios
+with a pointer to §4, and the throughput reality. Its link to the design document
+resolves.
+
+Gates: mypy clean, pylint 10.00/10, scoped flake8 clean, bandit clean,
+`pytest -m unit tests -q` 2946 passed / 2 skipped.
+
+### Step 4b — DEFERRED
+
+The full-fidelity acme-default run was not executed. The measured consumer
+throughput (~11–12 signals/s) puts the ~636k-signal corpus at roughly 15 hours
+at one replica, which is the plan's own "unreasonable time" STOP condition. The
+primary-stack `docker compose run` verification for 4a could not be exercised
+because the two stacks share host ports and only the sim stack is up; the
+sim-stack `run` was verified instead.
+
+Remaining done-criteria not met: the full-fidelity run's sink counts, the
+collaboration-network edge check, and the §9 node-count comparison.

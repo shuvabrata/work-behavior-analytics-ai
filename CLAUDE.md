@@ -24,6 +24,7 @@ Activate the virtualenv first (`source .venv/bin/activate`). Code lives in `src/
 | Style | `flake8` (max-line-length 120; `.pylintrc` allows 150) |
 | Security scan | `bandit -c .bandit.yml -r src/ -lll` |
 | Regenerate activity spec | `PYTHONPATH=src python scripts/generate_signal_activity_spec.py` |
+| Simulate data | `docker compose run --rm simulation generate --scenario acme-default` (or `inspect` / `dump`) |
 
 Full stack: `docker compose up -d`. One-shot producers/sync services are run manually: `docker compose run --rm github-producer` (or `jira-producer`, `confluence-producer`).
 
@@ -71,6 +72,7 @@ API_BASE_URL=http://127.0.0.1:8000 PYTHONPATH=src \
 | `github-mcp` | GitHub MCP server | 8082 |
 | `github-producer`, `jira-producer`, `confluence-producer` | Fetch source APIs → RabbitMQ (one-shot) | — |
 | `signal-consumer` | Consume ActivitySignals from RabbitMQ → Neo4j | — |
+| `simulation` | Generate synthetic ActivitySignals → RabbitMQ (one-shot, on demand) | — |
 
 ### CI gates (`.github/workflows/pr_checks.yml`) — a PR fails if any fails
 
@@ -279,3 +281,4 @@ Consult these before working in the area; they define patterns that must be foll
 | `docs/design/INDEX_STRATEGY.md` | Neo4j indexes — consult before adding node lookups |
 | `docs/design/github-api-optimization.md` | GitHub producer/sync — incremental sync via `_last_synced_at` / `fully_synced` |
 | `docs/design/runtime-settings-design.md` | Runtime-mutable settings and the Settings UI |
+| `docs/design/simulation-environment.md` | Simulation work — the environment the simulator produces and the scenario file that describes it |

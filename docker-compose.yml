@@ -375,6 +375,29 @@ services:
     networks:
       - wba-ai-network
 
+  simulation:
+    build:
+      context: .
+      dockerfile: Dockerfile.simulator
+    container_name: wba-ai-simulation
+    profiles: ["simulation"]
+    env_file:
+      - .env
+    environment:
+      API_SERVER: http://api:8000/
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbitmq:5672/
+      PYTHONPATH: /app
+      LOG_DIR: /var/log/simulation
+      CONTAINER_NAME: simulation
+    volumes:
+      - ./logs/simulation:/var/log/simulation
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - wba-ai-network
+
   signal-consumer:
     build:
       context: .

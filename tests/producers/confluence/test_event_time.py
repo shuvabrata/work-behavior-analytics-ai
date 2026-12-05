@@ -4,7 +4,7 @@ Covers:
 - ``_content_event_time``: priority chain (version.when > history.createdDate > updatedAt > epoch)
 - ``_space_event_time``: priority chain (updatedAt > lastModificationDate > createdAt > creationDate > epoch)
 - ``_comment_timestamp``: priority chain (version.when > history.createdDate > createdAt > epoch)
-- ``_content_created_at``: attribute fallback → epoch string
+- ``_content_created_at``: attribute fallback → empty string (attribute left unset)
 - ``build_person_signal``: no Confluence timestamp → epoch
 """
 
@@ -19,8 +19,11 @@ from connectors.producers.confluence.main import (
     _space_event_time,
     _comment_timestamp,
     _content_created_at,
+    _content_last_updated_at,
     build_person_signal,
 )
+
+pytestmark = pytest.mark.unit
 
 _UTC = timezone.utc
 _BASE_URL = "https://confluence.example.com"
@@ -211,17 +214,21 @@ class TestContentCreatedAt:
         result = _content_created_at(content)
         assert result == "2021-11-01T08:00:00Z"
 
-    def test_returns_epoch_isoformat_and_warns_when_absent(self, caplog):
+    def test_returns_empty_string_and_warns_when_absent(self, caplog):
         content = {"id": "page-007"}
         with caplog.at_level(logging.WARNING):
             result = _content_created_at(content)
-        assert result == _EPOCH.isoformat()
+        assert result == ""
         assert "page-007" in caplog.text
 
-    def test_never_returns_now_string(self):
-        """Fallback must be epoch ISO string, never a current timestamp."""
-        result = _content_created_at({})
-        assert result == _EPOCH.isoformat()
+    def test_never_returns_epoch_string(self):
+        """Fallback must leave the attribute unset, never a 1970 date."""
+        assert _content_created_at({}) == ""
+
+
+class TestContentLastUpdatedAt:
+    def test_returns_empty_string_when_all_fields_absent(self):
+        assert _content_last_updated_at({"id": "page-008"}) == ""
 
 
 # ---------------------------------------------------------------------------

@@ -186,15 +186,16 @@ def _content_created_at(content: Dict[str, Any]) -> str:
         return result
     content_id = _content_id(content) or "unknown"
     logger.warning(
-        f"No created_at found for content id={content_id!r} — using epoch sentinel string."
+        f"No created_at found for content id={content_id!r} — leaving created_at unset."
     )
-    return _EPOCH.isoformat()
+    return ""
 
 
 def _content_last_updated_at(content: Dict[str, Any]) -> str:
     return (
         _first_string(content, [("version", "when"), ("updatedAt",), ("version", "createdAt")])
         or _content_created_at(content)
+        or ""
     )
 
 
@@ -309,6 +310,18 @@ def _comment_timestamp(comment: Dict[str, Any]) -> datetime:
         f"No timestamp found for comment id={comment_id!r} — using epoch sentinel."
     )
     return _EPOCH
+
+
+def _edge_timestamp_properties(when: datetime, **extra: Any) -> Dict[str, Any]:
+    """Relationship properties carrying *when*, or just *extra* for a sentinel.
+
+    Omitting the key keeps the epoch out of the downstream first/last
+    interaction aggregation, which compares these values.
+    """
+    props: Dict[str, Any] = dict(extra)
+    if when != _EPOCH:
+        props["timestamp"] = when.isoformat()
+    return props
 
 
 def _relationship_key(rel: Relationship) -> Tuple[Any, ...]:
@@ -497,7 +510,7 @@ def _extract_relationships_and_people(
                 type="CREATED",
                 direction="IN",
                 target=_person_target(created_by),
-                properties={"timestamp": _content_event_time(content).isoformat()},
+                properties=_edge_timestamp_properties(_content_event_time(content)),
             )
         )
 
@@ -515,7 +528,7 @@ def _extract_relationships_and_people(
                 type="MODIFIED",
                 direction="IN",
                 target=_person_target(modified_by),
-                properties={"timestamp": _content_event_time(content).isoformat()},
+                properties=_edge_timestamp_properties(_content_event_time(content)),
             )
         )
 
@@ -559,10 +572,9 @@ def _extract_relationships_and_people(
                 type="COMMENTED_ON",
                 direction="IN",
                 target=_person_target(comment_author),
-                properties={
-                    "timestamp": _comment_timestamp(comment).isoformat(),
-                    "status": _comment_status(comment),
-                },
+                properties=_edge_timestamp_properties(
+                    _comment_timestamp(comment), status=_comment_status(comment)
+                ),
             )
         )
 

@@ -3,6 +3,8 @@
 import dataclasses
 from typing import Any, Dict, Optional, Set, Tuple
 
+from neo4j.exceptions import ConstraintError
+
 from common.activity_signal.wba_node_id import wba_format
 from common.logger import logger
 from connectors.commons.person_merge import rehome_person
@@ -49,6 +51,34 @@ class PersonCache:
         self.db_queries: int = 0
     
     def get_or_create_person(
+        self,
+        session: Any,
+        email: Optional[str],
+        name: str,
+        provider: str | None = None,
+        external_id: str | None = None,
+        url: Optional[str] = None,
+        account_id: Optional[str] = None,
+        observed_at: Optional[str] = None,
+    ) -> Tuple[str, bool]:
+        try:
+            return self._get_or_create_person_once(
+                session, email, name, provider, external_id, url, account_id, observed_at
+            )
+        except ConstraintError:
+            if not email:
+                raise
+            owner_id = self._lookup_email_owner(session, email)
+            if owner_id is None:
+                raise
+            self._email_cache[email] = owner_id
+            if provider and external_id:
+                self._provider_cache[(provider, external_id)] = owner_id
+            if account_id:
+                self._atlassian_account_cache[account_id] = owner_id
+            return owner_id, False
+
+    def _get_or_create_person_once(
         self,
         session: Any,
         email: Optional[str],
@@ -249,6 +279,19 @@ class PersonCache:
             return existing_by_person_id["id"]  # type: ignore[no-any-return]
 
         return None
+
+    def _lookup_email_owner(self, session: Any, email: str) -> Optional[str]:
+        """Resolve the Person id that owns ``email`` after a lost creation race."""
+        if email in self._email_cache:
+            return self._email_cache[email]
+        row = session.run(
+            "MATCH (p:Person) WHERE p.email = $email RETURN p.id AS id LIMIT 1",
+            email=email,
+        ).single()
+        owner_id: Optional[str] = row["id"] if row else None
+        if owner_id is not None:
+            logger.info(f"    Adopted concurrent email owner {owner_id} for '{email}'")
+        return owner_id
 
     def _reroute_to_email_owner(
         self,

@@ -26,6 +26,15 @@ def _has_value(props: Dict[str, Any], key: str) -> bool:
     return True
 
 
+def _execute(session: Session, query: str, **params: Any) -> None:
+    """Run a write query and consume its result so write errors surface here.
+
+    An unconsumed auto-commit result defers a server error to ``Session.close()``,
+    which logs and discards it — the caller then acks as if the write succeeded.
+    """
+    session.run(query, **params).consume()
+
+
 # ============================================================================
 # LAYER 1: People & Teams
 # ============================================================================
@@ -1046,7 +1055,7 @@ def merge_person(session: Session, person: Person, relationships: Optional[List[
         RETURN p
         """
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     # Create relationships if provided
     if relationships:
@@ -1110,7 +1119,7 @@ def merge_team(session: Session, team: Team, relationships: Optional[List[Relati
         RETURN t
         """
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     # Create relationships if provided
     if relationships:
@@ -1168,7 +1177,7 @@ def merge_identity_mapping(session: Session, identity: IdentityMapping, relation
         RETURN i
         """
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     # Create relationships if provided
     if relationships:
@@ -1230,7 +1239,7 @@ def merge_project(session: Session, project: Project, relationships: Optional[Li
         RETURN p
         """
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     # Create relationships if provided
     if relationships:
@@ -1302,7 +1311,7 @@ def merge_initiative(session: Session, initiative: Initiative, relationships: Op
         RETURN i
         """
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     # Create relationships if provided
     # Use snapshot interaction pattern for COMMENTED_ON/REACTED_TO (mirrors merge_issue)
@@ -1377,7 +1386,7 @@ def merge_epic(session: Session, epic: Epic, relationships: Optional[List[Relati
         RETURN e
         """
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     # Create relationships if provided
     # Use snapshot interaction pattern for COMMENTED_ON/REACTED_TO (mirrors merge_issue)
@@ -1458,7 +1467,7 @@ def merge_issue(session: Session, issue: Issue, relationships: Optional[List[Rel
         RETURN i
         """
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     # Create relationships if provided
     # Use snapshot interaction pattern for COMMENTED_ON/REACTED_TO (mirrors merge_pull_request)
@@ -1527,7 +1536,7 @@ def merge_sprint(session: Session, sprint: Sprint, relationships: Optional[List[
         RETURN s
         """
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     # Create relationships if provided
     if relationships:
@@ -1554,7 +1563,7 @@ def merge_repository(session: Session, repository: Repository, relationships: Op
     if _has_value(props, 'name'):
         set_clauses.append("r.name = $name")
     if _has_value(props, 'created_at'):
-        set_clauses.append("r.created_at = date($created_at)")
+        set_clauses.append("r.created_at = date(substring($created_at, 0, 10))")
     if _has_value(props, 'url'):
         set_clauses.append("r.url = $url")
     if _has_value(props, 'language'):
@@ -1591,7 +1600,7 @@ def merge_repository(session: Session, repository: Repository, relationships: Op
         RETURN r
         """
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     # Create relationships if provided
     if relationships:
@@ -1658,7 +1667,7 @@ def merge_commit(session: Session, commit: Commit, relationships: Optional[List[
         RETURN c
         """
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     # Create relationships if provided
     if relationships:
@@ -1678,9 +1687,9 @@ def merge_file(session: Session, file: File, relationships: Optional[List[Relati
         relationships: Optional list of DbRelationship instances to create
     """
     props = file.to_neo4j_properties()
-    session.run(
-        """MERGE (f:File {id: $id}) SET f += $props REMOVE f.stub"""
-           ,
+    _execute(
+        session,
+        """MERGE (f:File {id: $id}) SET f += $props REMOVE f.stub""",
         id=file.id,
         props=props,
     )
@@ -1769,7 +1778,7 @@ def merge_pull_request(session: Session, pull_request: PullRequest, relationship
         RETURN pr
         """
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     # Create relationships if provided
     if relationships:
@@ -1825,7 +1834,7 @@ def merge_relationship(session: Session, relationship: Relationship) -> None:
         "_display_in_graph": relationship._display_in_graph,  # pylint: disable=protected-access
     }
 
-    session.run(forward_query, **params)
+    _execute(session, forward_query, **params)
 
     # Create the reverse relationship for directional pairs only
     if rel_type in DIRECTIONAL_RELATIONSHIPS:
@@ -1838,7 +1847,7 @@ def merge_relationship(session: Session, relationship: Relationship) -> None:
         RETURN r
         """
 
-        session.run(reverse_query, **params)
+        _execute(session, reverse_query, **params)
 
 
 def replace_snapshot_interaction_relationships(
@@ -1870,13 +1879,15 @@ def replace_snapshot_interaction_relationships(
     # Delete all existing forward + reverse interaction edges for this page.
     rel_types_present = {rel.type for rel in interaction_rels}
     for rel_type in rel_types_present:
-        session.run(
+        _execute(
+            session,
             f"MATCH (n)-[r:{rel_type}]->(p:{page_type} {{id: $page_id}}) DELETE r",
             page_id=page_id,
         )
         reverse_type = DIRECTIONAL_RELATIONSHIPS.get(rel_type)
         if reverse_type:
-            session.run(
+            _execute(
+                session,
                 f"MATCH (p:{page_type} {{id: $page_id}})-[r:{reverse_type}]->() DELETE r",
                 page_id=page_id,
             )
@@ -1908,7 +1919,8 @@ def replace_snapshot_interaction_relationships(
         set_str = ", ".join(set_clauses)
 
         # Forward edge: e.g. (Person)-[:COMMENTED_ON]->(Page)
-        session.run(
+        _execute(
+            session,
             f"""
             MERGE (from:{from_type} {{id: $from_id}})
             MERGE (to:{page_type} {{id: $to_id}})
@@ -1922,7 +1934,8 @@ def replace_snapshot_interaction_relationships(
         # Reverse edge: e.g. (Page)-[:COMMENTED_BY]->(Person)
         reverse_type = DIRECTIONAL_RELATIONSHIPS.get(rel_type)
         if reverse_type:
-            session.run(
+            _execute(
+                session,
                 f"""
                 MERGE (from:{page_type} {{id: $to_id}})
                 MERGE (to:{from_type} {{id: $from_id}})
@@ -1971,7 +1984,7 @@ def merge_space(session: Session, space: Space, relationships: Optional[List[Rel
     else:
         query = "MERGE (s:Space {id: $id}) RETURN s"
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     for rel in (relationships or []):
         merge_relationship(session, rel)
@@ -2014,7 +2027,7 @@ def merge_page(session: Session, page: Page, relationships: Optional[List[Relati
     else:
         query = "MERGE (p:Page {id: $id}) RETURN p"
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     interaction_rels = [r for r in (relationships or []) if r.type in (
         "COMMENTED_ON", "REACTED_TO")]
@@ -2063,7 +2076,7 @@ def merge_blogpost(session: Session, blogpost: Blogpost, relationships: Optional
     else:
         query = "MERGE (b:Blogpost {id: $id}) RETURN b"
 
-    session.run(query, **props)
+    _execute(session, query, **props)
 
     interaction_rels = [r for r in (relationships or []) if r.type in (
         "COMMENTED_ON", "REACTED_TO")]

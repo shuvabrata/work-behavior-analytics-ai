@@ -1,0 +1,79 @@
+scenario:
+  id: acme-small
+  name: "SmallCo — one division, three months"
+  description: >
+    A deliberately contrasting scenario: one division, six small teams, a
+    handful of repositories, and a single project. It exists to prove the
+    generator is driven by the scenario file rather than by ACME's shape.
+  seed: 77
+  scale: 1.0
+  window:
+    months: 3
+    start: null
+    end: null
+
+organization:
+  name: SmallCo
+  email_domain: smallco.io
+  divisions:
+    - id: core
+      name: Core
+      focus: "the entire product"
+      team_count: 6
+      team_size: [8, 12]
+      repos_per_team: [1, 2]
+      vocabulary: core
+      language: Python
+  shared_repositories:
+    - {full_name: smallco/shared-lib, language: Python, teams: [core-1, core-2]}
+  archived_repositories:
+    - {full_name: smallco/prototype, language: Python}
+  projects:
+    - {key: CORE, name: "Core Platform", kind: team}
+  spaces:
+    - {key: CORE, name: "Core Handbook", kind: cross_cutting}
+  team_projects: false
+  team_space_rate: 0.0
+  product_manager_ratio: 0.34
+  initiatives: 1
+
+identity:
+  fragmentation:
+    login_email_mismatch_rate: 0.15
+    personal_email_rate: 0.04
+    personal_email_domains: [gmail.com, outlook.com, proton.me]
+    renamed_login_rate: 0.02
+    bot_accounts: []
+
+temporal:
+  timezones:
+    - {id: "US/Eastern", weight: 0.50, work_profile: standard}
+    - {id: "Europe/London", weight: 0.50, work_profile: standard}
+  weekend_factor: 0.05
+  sprint_length_days: 14
+  sprint_curve: [0.7, 1.3]
+  holidays: []
+
+vocabulary:
+  domains:
+    core:
+      components: [api, web-app, database, worker, search, notifications]
+      actions: [add, fix, refactor, simplify, document]
+      problems: [timeout, race condition, stale cache, missing validation, slow query]
+      commit_templates:
+        - "{action} {problem} in {component}"
+        - "[{ticket}] {action} {component}"
+      pr_templates:
+        - "{action} {component} {problem}"
+      page_templates:
+        - "{component} guide"
+
+narratives: []
+
+volume:
+  commits_per_engineer_day: 2.0
+  prs_per_engineer_day: 0.35
+  issues_per_engineer_day: 0.40
+  pages_per_engineer_day: 0.12
+  files_per_repo: [80, 250]
+  file_churn_zipf_exponent: 1.2

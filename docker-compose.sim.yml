@@ -1,0 +1,54 @@
+# Second stack for simulation/demo data, layered over docker-compose.yml.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.sim.yml up -d
+#   docker compose -f docker-compose.yml -f docker-compose.sim.yml down
+#
+# The two stacks must never run at once: they publish the same host ports
+# (443, 80, 5432, 5672, 7474, 7687, 8082, 9200, 9300, 15672).
+#
+# Two separate mechanisms keep the data apart, and both are required:
+#
+#   * ``name:`` changes the Compose project, and named volumes are
+#     project-scoped, so every volume in docker-compose.yml is realized as
+#     ``wba-sim_<volume>`` instead of ``work-behavior-analytics-ai_<volume>``.
+#     No volume needs to be declared here, and none should be — adding one
+#     would then silently go stale when the base file gains a volume.
+#
+#   * ``container_name:`` is NOT project-scoped. It is a global name on the
+#     daemon, so without these overrides ``up`` fails with
+#     "Conflict. The container name ... is already in use" whenever a container
+#     from the other stack still exists — including a merely *stopped* one.
+#     Check ``docker ps -a`` before switching stacks.
+#
+# Never run ``docker compose down -v`` in this directory without the -f pair
+# above: a bare invocation targets the default project and destroys the
+# primary stack's volumes.
+name: wba-sim
+
+services:
+  postgres:
+    container_name: wba-sim-postgres
+  keycloak:
+    container_name: wba-sim-keycloak
+  api:
+    container_name: wba-sim-api
+  ui:
+    container_name: wba-sim-ui
+  nginx:
+    container_name: wba-sim-nginx
+  github-mcp:
+    container_name: wba-sim-github-mcp
+  neo4j:
+    container_name: wba-sim-neo4j
+  rabbitmq:
+    container_name: wba-sim-rabbitmq
+  elasticsearch:
+    container_name: wba-sim-elasticsearch
+  github-producer:
+    container_name: wba-sim-github-producer
+  jira-producer:
+    container_name: wba-sim-jira-producer
+  confluence-producer:
+    container_name: wba-sim-confluence-producer
+  # signal-consumer has no container_name in the base file; Compose derives
+  # wba-sim-signal-consumer-1 from the project name, which is already unique.

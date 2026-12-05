@@ -1,0 +1,283 @@
+scenario:
+  id: acme-default
+  name: "ACME Engineering — steady state, 6 months"
+  description: >
+    A mid-size product organization with a platform migration in flight,
+    a hiring wave, and a release crunch. The reference scenario.
+  seed: 20260101
+  scale: 1.0
+  window:
+    months: 6
+    start: null
+    end: null
+
+organization:
+  name: ACME
+  email_domain: acme.com
+  divisions:
+    - id: platform
+      name: Platform
+      focus: "infrastructure, deployment, developer tooling"
+      team_count: 8
+      team_size: [8, 14]
+      repos_per_team: [1, 3]
+      vocabulary: platform
+      language: Go
+    - id: product
+      name: Product
+      focus: "customer-facing application surfaces"
+      team_count: 9
+      team_size: [8, 14]
+      repos_per_team: [1, 3]
+      vocabulary: product
+      language: TypeScript
+    - id: data
+      name: Data
+      focus: "pipelines, warehousing, analytics"
+      team_count: 7
+      team_size: [8, 14]
+      repos_per_team: [1, 3]
+      vocabulary: data
+      language: Python
+    - id: mobile
+      name: Mobile
+      focus: "iOS and Android clients"
+      team_count: 6
+      team_size: [8, 14]
+      repos_per_team: [1, 3]
+      vocabulary: mobile
+      language: Swift
+    - id: infrastructure
+      name: Infrastructure
+      focus: "networking, reliability, observability"
+      team_count: 6
+      team_size: [8, 14]
+      repos_per_team: [1, 3]
+      vocabulary: infrastructure
+      language: Go
+    - id: devex
+      name: Developer Experience
+      focus: "CI/CD, testing, internal platforms"
+      team_count: 6
+      team_size: [8, 14]
+      repos_per_team: [1, 3]
+      vocabulary: devex
+      language: Python
+    - id: xdiv
+      name: Cross-Division
+      focus: "shared services, architecture, security"
+      team_count: 3
+      team_size: [10, 13]
+      repos_per_team: [1, 2]
+      vocabulary: platform
+      language: Python
+  teams:
+    - id: platform-1
+      division: platform
+      name: "Runtime Platform"
+      size: 12
+      repos: [acme/runtime-core, acme/scheduler]
+  shared_repositories:
+    - {full_name: acme/build-cache, language: Go, teams: [platform, devex]}
+    - {full_name: acme/ci-runner, language: Go, teams: [devex, platform]}
+    - {full_name: acme/deploy-kit, language: Go, teams: [platform, infrastructure]}
+    - {full_name: acme/observability-stack, language: Go, teams: [infrastructure, platform]}
+    - {full_name: acme/auth-gateway, language: Go, teams: [platform, product]}
+    - {full_name: acme/service-mesh, language: Go, teams: [infrastructure, platform]}
+    - {full_name: acme/data-platform-libs, language: Python, teams: [data, product]}
+    - {full_name: acme/schema-registry, language: Go, teams: [data, platform]}
+    - {full_name: acme/feature-flags, language: TypeScript, teams: [product, devex]}
+    - {full_name: acme/secret-store, language: Go, teams: [platform, infrastructure]}
+    - {full_name: acme/event-bus, language: Python, teams: [data, platform]}
+    - {full_name: acme/api-contracts, language: TypeScript, teams: [product, mobile]}
+    - {full_name: acme/test-harness, language: Python, teams: [devex, product]}
+    - {full_name: acme/logging-lib, language: Python, teams: [infrastructure, data]}
+    - {full_name: acme/config-loader, language: Go, teams: [platform, devex]}
+  archived_repositories:
+    - {full_name: acme/legacy-monolith, language: Java}
+    - {full_name: acme/legacy-reporting, language: Python}
+    - {full_name: acme/old-auth, language: Go}
+    - {full_name: acme/deprecated-mobile-sdk, language: Swift}
+    - {full_name: acme/ancient-etl, language: Python}
+    - {full_name: acme/archived-billing, language: Java}
+    - {full_name: acme/retired-portal, language: TypeScript}
+    - {full_name: acme/legacy-search, language: Java}
+  projects:
+    - {key: ARCH, name: Architecture, kind: cross_cutting}
+    - {key: SEC, name: Security, kind: cross_cutting}
+    - {key: TECHDEBT, name: Technical Debt, kind: cross_cutting}
+    - {key: PERF, name: Performance, kind: cross_cutting}
+    - {key: REL, name: Reliability, kind: cross_cutting}
+    - {key: DATAGOV, name: Data Governance, kind: cross_cutting}
+    - {key: APIPLAT, name: API Platform, kind: cross_cutting}
+    - {key: DX, name: Developer Experience, kind: cross_cutting}
+    - {key: CLOUD, name: Cloud Migration, kind: cross_cutting}
+    - {key: PLATX, name: Platform Modernisation, kind: cross_cutting}
+    - {key: SVC, name: Service Desk, kind: service_management}
+    - {key: BUG, name: Defects, kind: bug_tracking}
+  spaces:
+    - {key: ARCH, name: Architecture, kind: cross_cutting}
+    - {key: RFC, name: RFCs, kind: cross_cutting}
+    - {key: POST, name: Incident Postmortems, kind: cross_cutting}
+    - {key: ONBOARD, name: Onboarding, kind: cross_cutting}
+    - {key: HANDBOOK, name: Engineering Handbook, kind: cross_cutting}
+    - {key: PRODUCT, name: Product Specs, kind: cross_cutting}
+    - {key: RUNBOOK, name: Runbooks, kind: cross_cutting}
+    - {key: MTG, name: Meeting Notes, kind: cross_cutting}
+  team_projects: true
+  team_space_rate: 0.55
+
+identity:
+  fragmentation:
+    login_email_mismatch_rate: 0.15
+    personal_email_rate: 0.04
+    personal_email_domains: [gmail.com, outlook.com, proton.me]
+    renamed_login_rate: 0.02
+    bot_accounts:
+      - {login: dependabot, full_name: "dependabot[bot]", activity: dependency_bumps}
+      - {login: ci-bot, full_name: "CI Bot", activity: ci_commits}
+      - {login: release-bot, full_name: "Release Bot", activity: release_commits}
+
+temporal:
+  timezones:
+    - {id: "US/Pacific", weight: 0.20, work_profile: standard}
+    - {id: "US/Eastern", weight: 0.25, work_profile: early}
+    - {id: "Europe/London", weight: 0.30, work_profile: standard}
+    - {id: "Asia/Kolkata", weight: 0.20, work_profile: late}
+    - {id: "Asia/Tokyo", weight: 0.05, work_profile: early}
+  weekend_factor: 0.07
+  sprint_length_days: 14
+  sprint_curve: [0.6, 1.4]
+  holidays:
+    - {date: "2026-05-25", regions: [US], name: "Memorial Day"}
+    - {date: "2026-12-25", regions: [US, Europe], name: "Christmas"}
+
+vocabulary:
+  domains:
+    platform:
+      components: [scheduler, ingress, autoscaler, service-mesh, secret-store, build-cache, deployment-controller]
+      actions: [fix, refactor, harden, instrument, migrate, optimise, document]
+      problems: [retry storm, memory leak, race condition, flaky test, cold-start latency, token expiry, backoff misconfiguration]
+      commit_templates:
+        - "{action} {problem} in {component}"
+        - "{action} {component} {problem} handling"
+        - "[{ticket}] {action} {problem} in {component}"
+      pr_templates:
+        - "{action} {component} {problem}"
+        - "Handle {problem} in {component}"
+      page_templates:
+        - "{component} — design and operation"
+        - "Runbook: {component} {problem}"
+    product:
+      components: [checkout, search, profile, notifications, billing, onboarding, dashboard]
+      actions: [implement, fix, redesign, simplify, instrument, localise]
+      problems: [slow render, empty state, flaky validation, dead link, layout shift, stale cache]
+      commit_templates:
+        - "{action} {component} {problem}"
+        - "[{ticket}] {action} {problem} in {component}"
+      pr_templates:
+        - "{action} {component} {problem}"
+      page_templates:
+        - "{component} product spec"
+        - "{component} UX notes"
+    data:
+      components: [ingest-loader, warehouse, metrics-store, lineage, catalog, scheduler, dbt-models]
+      actions: [add, fix, backfill, optimise, migrate, validate]
+      problems: [schema drift, duplicate rows, late arrival, null spike, partition skew]
+      commit_templates:
+        - "{action} {problem} in {component}"
+        - "[{ticket}] {action} {component}"
+      pr_templates:
+        - "{action} {component} for {problem}"
+      page_templates:
+        - "{component} data model"
+        - "{component} pipeline notes"
+    mobile:
+      components: [ios-app, android-app, sync-engine, push-service, deep-links, offline-store]
+      actions: [fix, implement, polish, optimise, instrument]
+      problems: [crash on launch, slow sync, offline conflict, token expiry, layout glitch]
+      commit_templates:
+        - "{action} {problem} in {component}"
+        - "[{ticket}] {action} {component} {problem}"
+      pr_templates:
+        - "{action} {component} {problem}"
+      page_templates:
+        - "{component} release notes"
+        - "{component} architecture"
+    infrastructure:
+      components: [vpc, load-balancer, dns, monitoring, alerting, backup, capacity-planner]
+      actions: [harden, provision, rotate, instrument, document, remediate]
+      problems: [packet loss, cert expiry, noisy alert, disk pressure, route leak]
+      commit_templates:
+        - "{action} {problem} in {component}"
+        - "[{ticket}] {action} {component}"
+      pr_templates:
+        - "{action} {component} {problem}"
+      page_templates:
+        - "{component} runbook"
+        - "{component} incident review"
+    devex:
+      components: [pipeline, test-runner, lint-config, dev-container, release-tool, code-search]
+      actions: [speed up, fix, add, simplify, document]
+      problems: [flaky test, slow build, broken cache, missing fixture]
+      commit_templates:
+        - "{action} {problem} in {component}"
+        - "[{ticket}] {action} {component}"
+      pr_templates:
+        - "{action} {component} {problem}"
+      page_templates:
+        - "Getting started with {component}"
+        - "{component} maintenance guide"
+
+narratives:
+  - id: platform-migration
+    name: "Platform migration"
+    window: {from_month: 2, to_month: 4}
+    effects:
+      - {target: division, id: platform, metric: commit_rate, multiplier: 1.6}
+      - {target: division, id: platform, metric: cross_team_review_rate, multiplier: 2.0}
+      - {create_repos: [acme/migration-toolkit]}
+  - id: hiring-wave
+    name: "Hiring wave"
+    window: {from_month: 3, to_month: 6}
+    effects:
+      - {target: organization, metric: volume, multiplier: 1.075}
+  - id: reorg
+    name: "Reorg"
+    window: {from_month: 4, to_month: 4}
+    effects:
+      - {target: team, teams: ["platform-1", "product-1", "data-1"], metric: division, from_division: platform, to_division: product}
+  - id: release-crunch
+    name: "Release crunch"
+    window: {from_month: 5, to_month: 5}
+    effects:
+      - {target: organization, metric: sprint_overrun, multiplier: 1.5}
+      - {target: organization, metric: weekend_factor, multiplier: 2.0}
+  - id: attrition
+    name: "Attrition"
+    window: {from_month: 5, to_month: 6}
+    effects:
+      - {target: organization, metric: volume, multiplier: 0.953}
+  - id: holiday-dip
+    name: "Holiday dip"
+    window: {from_month: 6, to_month: 6}
+    effects:
+      - {target: organization, metric: volume, multiplier: 0.7, regions: [US, Europe]}
+  - id: incident
+    name: "Incident"
+    window: {from_month: 3, to_month: 3, hours: 48}
+    effects:
+      - {target: organization, metric: cross_team_activity, multiplier: 3.0}
+  - id: documentation-push
+    name: "Documentation push"
+    window: {from_month: 2, to_month: 2, hours: 504}
+    effects:
+      - {target: organization, metric: confluence_activity, multiplier: 1.8}
+
+volume:
+  commits_per_engineer_day: 2.3
+  prs_per_engineer_day: 0.40
+  issues_per_engineer_day: 0.46
+  pages_per_engineer_day: 0.15
+  files_per_repo: [100, 500]
+  file_churn_zipf_exponent: 1.1

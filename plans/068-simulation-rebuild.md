@@ -6,7 +6,7 @@
 > report — do not improvise. When done, update the status row for this plan
 > in `plans/README.md`.
 >
-> **Drift check (run first)**: `git diff --stat 472101d5..HEAD -- src/connectors/ src/common/activity_signal/ docker-compose.yml scripts/ tests/`
+> **Drift check (run first)**: `git diff --stat 1ae9b79d..HEAD -- src/connectors/ src/common/activity_signal/ docker-compose.yml tests/`
 > If any in-scope file changed since this plan was written, compare the
 > "Current state" excerpts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -18,7 +18,7 @@
 - **Risk**: MEDIUM
 - **Depends on**: none
 - **Category**: feature / developer tooling
-- **Planned at**: commit `472101d5`, 2026-12-01
+- **Planned at**: commit `1ae9b79d`, 2026-12-01
 
 ## Why this matters
 
@@ -30,12 +30,12 @@ Jira, and Confluence instance — which requires credentials, produces whatever 
 instance happens to contain, and cannot be shaped to test a specific analytical
 question.
 
-The previous approach (`simulation_deprecated/`) generated JSON and wrote it
-straight into Neo4j layer by layer. It is being replaced because it bypassed the
-entire pipeline: it never touched RabbitMQ, never wrote Elasticsearch, never wrote
-the activity timeline, and so never exercised any of the code that actually runs
-in production. Its generators were also unseeded in the later layers, so its
-output was not reproducible, and it had no tests.
+The previous approach generated JSON and wrote it straight into Neo4j layer by
+layer. It was replaced because it bypassed the entire pipeline: it never touched
+RabbitMQ, never wrote Elasticsearch, never wrote the activity timeline, and so
+never exercised any of the code that actually runs in production. Its generators
+were also unseeded in the later layers, so its output was not reproducible, and it
+had no tests.
 
 **What improves.** A simulator that behaves as a real producer: it emits
 `ActivitySignal` events to the `activity_signals` topic exchange with the same
@@ -112,16 +112,38 @@ The simulator must reproduce this exactly — do **not** add `BRANCH_OF`, even
 though seven catalog queries depend on it. Those queries are broken against real
 data too; hiding that would defeat the purpose of the simulator.
 
-### The consumer's ordering rule
+### The consumer's write semantics
+
+Property writes are **last-writer-wins**. Every `merge_*` function in
+`src/connectors/neo4j_db/models.py` builds a `SET` clause gated only on whether
+the incoming value is non-empty, never on whether it is newer than what is
+already on the node:
 
 ```python
-# src/connectors/consumers/sinks/neo4j_sink.py — _sync_timestamp docstring
-event_time > _last_event_time  → apply property updates
-event_time ≤ _last_event_time  → skip property updates (relationships still merged)
+# src/connectors/neo4j_db/models.py — merge_pull_request (same shape in every merge_*)
+if _has_value(props, 'state'):
+    set_clauses.append("pr.state = $state")
+...
+query = f"""
+MERGE (pr:PullRequest {{id: $id}})
+SET {', '.join(set_clauses)}
+RETURN pr
+"""
 ```
 
-So a corpus published out of chronological order leaves entities with **stale
-properties**. The corpus must therefore be sorted by `event_time` before
+There is **no `_last_event_time` guard**. (`docs/design/rabbitmq-design.md`
+describes one, but it was never implemented — the symbol appears nowhere in
+`src/`.) The only conditional-write nuance is stub-teardown display names, which
+use `coalesce(p._display_name, $...)` so an existing value wins; that is a
+fill-only rule, not an ordering rule.
+
+The consequence: whichever signal is **published last** decides a node's final
+property values, regardless of `event_time`. Relationships, by contrast, are
+additive (`merge_relationship`) and accumulate.
+
+So a corpus published out of chronological order leaves each entity holding the
+properties of whichever of its signals was published **last** — not necessarily
+its newest event. The corpus must therefore be sorted by `event_time` before
 publishing, globally, not per entity.
 
 ### Repo conventions that apply
@@ -155,7 +177,7 @@ Every test needs a marker — unmarked tests are silently skipped by
 | New tests | `pytest -m unit tests/test_simulation_generate.py -q` | all pass |
 | Typecheck | `mypy src/` | exit 0 |
 | Lint | `pylint src --score=y` | ≥ 10.0 |
-| Style | `flake8` | exit 0 |
+| Style | `flake8 src/connectors/producers/simulator/` | exit 0 (repo-wide `flake8` has ~1200 pre-existing violations outside this plan's scope; CI does not run it) |
 | Security | `bandit -c .bandit.yml -r src/ -lll` | exit 0 |
 | Compose valid | `docker compose config -q` | exit 0 |
 | Stack | `docker compose up -d` | all services healthy |
@@ -169,13 +191,10 @@ Every test needs a marker — unmarked tests are silently skipped by
 - `Dockerfile.simulator` — new
 - `docker-compose.yml` — add the `simulation` service
 - `tests/test_simulation_*.py` — new test modules
-- `scripts/clear_all_data.sh` — remove its dependency on the simulation directory
-- `scripts/wipe_neo4j.py` — new, owning the Neo4j wipe
 - `docs/design/simulation-environment.md` — already written; correct it if the
   implementation proves a documented detail wrong
 - `CLAUDE.md` — add the environment doc to the reference-documents table and the
   simulator to the commands table
-- `simulation_deprecated/` — delete (Step 4)
 
 **Out of scope** (do NOT touch):
 - `src/common/activity_signal/models.py`. The schema is the contract; the
@@ -267,7 +286,8 @@ PYTHONPATH=src python -m connectors.producers.simulator.main inspect --scenario 
 **Verify**: the same with `--scenario acme-small` → a structurally different
 organization, headcount ≈ 60.
 
-**Verify**: `mypy src/` exit 0, `pylint src --score=y` ≥ 10.0, `flake8` exit 0.
+**Verify**: `mypy src/` exit 0, `pylint src --score=y` ≥ 10.0,
+`flake8 src/connectors/producers/simulator/` exit 0.
 
 **Gate**: report the `inspect` output for both scenarios. Confirm the
 organization is the one the environment document describes before generating
@@ -318,7 +338,20 @@ Requirements:
 
 `dump` writes the corpus to JSONL without publishing.
 
-**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0, `flake8`, `bandit` all clean.
+The CLI must also gain the `--arcs <id,id>` / `--no-arcs` flags that
+`docs/design/simulation-environment.md` §10 documents for `generate` and `dump`,
+once the narrative engine exists.
+
+Note for the scenario schema: Step 1 added defaulted organization fields beyond
+§4's examples (`shared_repositories`, `archived_repositories`, `projects`,
+`spaces`, `team_projects`, `team_space_rate`, `seniority_mix`,
+`product_manager_ratio`, `epics_per_project`, `initiatives`) plus
+`volume.files_touched_ratio`, `volume.github_issue_share`, and
+`volume.blogposts_per_page`. Step 4c must document them in §4 so the contract
+matches what the loader accepts.
+
+**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0,
+`flake8 src/connectors/producers/simulator/`, `bandit` all clean.
 
 **Verify**: dump a small corpus and check it is valid and internally consistent:
 
@@ -354,7 +387,8 @@ post-run DLQ check.
 
 The simulator must not call `set_sync_cursor` or touch `producer_sync_state`.
 
-**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0, `flake8`, `bandit` clean.
+**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0,
+`flake8 src/connectors/producers/simulator/`, `bandit` clean.
 
 **Verify** (stack up): publish a small corpus end to end and confirm the consumer
 drained it.
@@ -384,7 +418,7 @@ the three sinks were written before running the full scenario.
 
 ---
 
-### Step 4: Packaging, full-fidelity run, docs, and cleanup
+### Step 4: Packaging, full-fidelity run, and docs
 
 **4a — Docker and compose.**
 
@@ -399,9 +433,14 @@ requirements file and the `CMD`. Keep `COPY src/connectors/ /app/connectors` and
 user.
 
 `docker-compose.yml`: add a `simulation` service modelled on `github-producer` —
-`env_file: .env`, `PYTHONPATH: /app`, `RABBITMQ_URL`, `LOG_DIR`, the `logs/simulation`
-volume, `depends_on: rabbitmq`, `restart: "no"`. It does **not** need
-`DATABASE_URL`, `API_SERVER`, or any `KEYCLOAK_*` variable.
+`env_file: .env`, `PYTHONPATH: /app`, `RABBITMQ_URL`, `API_SERVER:
+http://api:8000/`, `LOG_DIR`, the `logs/simulation` volume, `depends_on:
+rabbitmq`, `restart: "no"`. Set `API_SERVER` explicitly, as every other connector
+service in the file does (`github-producer` at `docker-compose.yml:311`, and the
+jira, confluence, and signal-consumer services likewise); the simulator reads it
+to build `connector_url`, and without it the host-relative default
+(`http://localhost:8000`) is wrong inside a container. It does **not** need
+`DATABASE_URL` or any `KEYCLOAK_*` variable.
 
 **Verify**: `docker compose config -q` exit 0.
 
@@ -459,34 +498,7 @@ docker compose exec -T postgres psql -U postgres -d postgres \
 **Verify**: `MATCH ()-[:BRANCH_OF]->() RETURN count(*)` → **0**. This is expected
 and correct; see "Relationship coverage" above.
 
-**4c — Fix the reset script.**
-
-`scripts/clear_all_data.sh` currently runs `cd "$PROJECT_ROOT/simulation/layer1"`
-and `python3 reset_db.py`. That path no longer exists, so the script fails today.
-Move the Neo4j wipe into `scripts/wipe_neo4j.py` (owned by `scripts/`, following
-the style of `scripts/clear_es_data.py`), and have `clear_all_data.sh` call it.
-The script must no longer reference any simulation directory.
-
-Keep the wipe's existing semantics: `CALL apoc.periodic.iterate` over
-`MATCH (n) RETURN n` / `DETACH DELETE n` in batches, and a typed `DELETE`
-confirmation before acting.
-
-**Verify**: `bash -n scripts/clear_all_data.sh` exit 0, and
-`grep -n "simulation" scripts/clear_all_data.sh` → no matches.
-
-**Verify** (stack up, and only if you are willing to lose the graph): run
-`scripts/clear_all_data.sh`, confirm Neo4j node count is 0 and the Postgres
-activity tables are empty.
-
-**4d — Delete the old simulation.**
-
-Delete `simulation_deprecated/` entirely. Git history preserves it.
-
-**Verify**: `git status --porcelain simulation_deprecated` shows the directory
-gone, and `grep -rn "simulation_deprecated" --include="*.py" --include="*.md"
---include="*.sh" --include="*.yml" .` returns no matches outside `.git/`.
-
-**4e — Documentation.**
+**4c — Documentation.**
 
 Add the simulator to `CLAUDE.md`: a row in the commands table for
 `docker compose run --rm simulation ...`, and a row in the reference-documents
@@ -494,15 +506,19 @@ table pointing at `docs/design/simulation-environment.md`. Also add a line to th
 "Docker Compose services" table for the `simulation` service.
 
 Correct `docs/design/simulation-environment.md` if the implementation proved any
-documented number or detail wrong — the document describes the environment as
+documented number or detail wrong. Known at Step 1: §2's "~45 team spaces" and
+§9's "Space ~33 = 25 team + 8 cross-cutting" contradict each other (the build
+follows §9); §9's "~650 sprints, ~13 per project" is inconsistent with 57
+projects; and §4 does not yet list the scenario fields noted in Step 2. — the document describes the environment as
 built, so it must not drift from reality. Do **not** add plan references or
 `file:line` citations to it.
 
-**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0, `flake8`, `bandit` clean,
+**Verify**: `mypy src/`, `pylint src --score=y` ≥ 10.0,
+`flake8 src/connectors/producers/simulator/`, `bandit` clean,
 `pytest -m unit tests -q` 0 failed.
 
-**Gate**: report the full verification table from 4b, the reset-script checks from
-4c, and the diff summary. Confirm nothing outside the in-scope list was modified.
+**Gate**: report the full verification table from 4b and the diff summary.
+Confirm nothing outside the in-scope list was modified.
 
 ## Test plan
 
@@ -553,7 +569,8 @@ is worthless.
 
 ## Done criteria
 
-- [ ] `mypy src/` exits 0; `pylint src --score=y` ≥ 10.0; `flake8` exits 0
+- [ ] `mypy src/` exits 0; `pylint src --score=y` ≥ 10.0;
+      `flake8 src/connectors/producers/simulator/` exits 0
 - [ ] `bandit -c .bandit.yml -r src/ -lll` exits 0
 - [ ] `pytest -m unit tests -q` exits 0 with 0 failed and passed count ≥ Step 0 baseline
 - [ ] The new simulator tests fail if `BRANCH_OF` is emitted (non-vacuousness confirmed)
@@ -563,8 +580,6 @@ is worthless.
 - [ ] `MATCH ()-[:BRANCH_OF]->() RETURN count(*)` returns 0
 - [ ] No legacy-format node ids (`github_*`, `jira_*`, `confluence_*`) in Neo4j
 - [ ] `activity_signals_dlq` is empty after the run
-- [ ] `scripts/clear_all_data.sh` no longer references any simulation directory
-- [ ] `simulation_deprecated/` is deleted
 - [ ] `CLAUDE.md` documents the simulator command and the environment doc
 - [ ] No file outside the in-scope list modified
 - [ ] `plans/README.md` status row updated
@@ -590,8 +605,6 @@ Stop and report if:
 - The full-fidelity run's node counts differ from the environment document's §9
   table by more than roughly 25%. Either the document or the generator is wrong;
   report which and stop.
-- `scripts/clear_all_data.sh` cannot be made independent of the simulation
-  directory without changing its existing behaviour.
 
 ## Maintenance notes
 
@@ -614,3 +627,216 @@ Stop and report if:
 - **Deferred:** a `verify` subcommand that queries the live sinks and asserts
   outcomes automatically. Deliberately not built; the full-fidelity run's manual
   verification queries are the substitute.
+
+## Execution record
+
+### Step 1 — 2026-12-03
+
+Baseline at `a9a92b64`: `pytest -m unit tests -q` 2923 passed, 2 skipped;
+`pylint src --score=y` 10.00/10; drift check against `1ae9b79d` empty.
+
+New package `src/connectors/producers/simulator/` (14 files: CLI, constants,
+scenario schema/loader, org model/traits/identity/builder, inspect, two
+scenarios). Nothing outside the in-scope list was modified.
+
+Evidence:
+
+- `inspect --scenario acme-default` → exit 0. 7 divisions, 45 teams, 532 people
+  (3 bots), 110 repositories, 57 projects, 33 spaces, 585 sprints; predicted
+  252,267 signals (github 209,942 / jira 31,077 / confluence 11,248).
+- `inspect --scenario acme-small` → exit 0. 1 division, 6 teams, 63 people,
+  12 repositories, 1 project, 1 space, 6 sprints; 13,254 signals.
+- `mypy src/` → no issues in 360 files. `pylint src` → 10.00/10.
+  `flake8 src/connectors/producers/simulator/` → exit 0.
+- `pytest -m unit tests -q` → 2923 passed, 2 skipped (equal to baseline).
+- Two `inspect` runs at the same seed are byte-identical; a different seed
+  changes names and ids. All randomness is `derive_rng(seed, purpose, key)`.
+
+Known deviations carried forward: the scenario schema gained defaulted fields
+beyond §4 (see Step 2); the environment document's §2/§9 space and sprint
+numbers disagree with each other (see Step 4c); the repo's headcount is 532
+against §9's ~510 (+4.3%, inside the 25% tolerance). Sprints render relative
+to `start`/`end` through `date.today()`, so the working-day and sprint counts
+shift with the run date unless the window is pinned.
+
+### Step 2 — 2026-12-03
+
+Added `time/`, `text/`, `narratives/`, `generate/` (context, github, jira,
+confluence, corpus), `dump.py`, and a working `dump` CLI with `--arcs` /
+`--no-arcs`. Added the three test modules from the Test plan (15 tests).
+
+Evidence (acme-small, window pinned 2026-01-01 → 2026-06-30):
+
+- Dump: 64,739 signals, every line re-parses as `ActivitySignal`, 0 non-null
+  `ingestion_time`, 0 out-of-order `event_time`, relationship types exactly the
+  17 github / 10 jira / 8 confluence sets, 0 missing non-Branch targets, 0 WBA
+  ids, 0 `Branch` entities.
+- Determinism: two dumps byte-identical; `--seed 78` differs.
+- `inspect` now predicts signal counts: acme-default pinned total 621,648
+  (github 575,361 / jira 30,182 / confluence 16,105) — structural entities
+  match the dump exactly and File/Page/Blogpost within 0.1%.
+- `mypy src/` clean; `pylint src` 10.00/10; scoped `flake8` clean; `bandit`
+  clean; `pytest -m unit tests -q` 2938 passed, 2 skipped.
+
+Defects found in review and fixed: Jira `COMMENTED_ON` / `MENTIONS` were
+unreachable (every candidate was in the excluded actor set) — now drawn from the
+wider team/org pool and non-zero. `inspect` under-predicted File signals ~19x
+(and Page/Blogpost by the version factor) because it counted entities rather
+than signals.
+
+Accepted deviations, for the record:
+- Jira emits a `Team` entity signal per team so every `TEAM` edge target
+  resolves; the real Jira producer emits only the edges. GitHub already emits
+  Team signals, so the two merge on the team id.
+- `signal_id` is a deterministic UUID5 over the signal contents so same-seed
+  corpora are byte-identical; real producers leave the random default.
+- The roster is fixed for the whole window. The hiring-wave and attrition arcs
+  are expressed as volume multipliers (1.075 and 0.953, preserving the previous
+  40/532 and 25/532 activity deltas) and the `add_headcount` knob was removed
+  from the schema and engine. §6's "40 engineers join / 25 stop contributing"
+  wording must be corrected at 4c to describe activity ramps over a fixed
+  roster; tenure and onboarding analytics stay flat within a run.
+- Confluence page version counts are a deterministic 6/3/1 pattern rather than
+  random, so the predicted histogram is stable at small entity counts.
+
+### Step 3 — 2026-12-03 — BLOCKED on pipeline defects
+
+`publish.py` and the `generate` subcommand are implemented (`--rate`, progress,
+`--dry-run`, post-publish DLQ check, queue drain wait). Dry-run validates all
+33,325 acme-small signals. A live run was started at 50/s and stopped after
+3,061 signals when the per-run DLQ check condition was met.
+
+Two consumer-side defects were hit, both reproduced independently:
+
+1. **Person email uniqueness race.** The consumer runs one task per queue
+   concurrently (`asyncio.gather` in `connectors/consumers/main.py`). Two queue
+   tasks can both MERGE the same person by id and SET the same
+   `Person.email`, which the `person_email` UNIQUE constraint rejects. DLQ:
+   20 messages = 2 pre-existing test payloads + 9 `jira.Person` + 9
+   `confluence.Person`, each with `ConstraintValidationFailed ... already exists
+   with label 'Person' and property 'email'`.
+2. **Repository `created_at` never written.** `merge_repository` executes
+   `r.created_at = date($created_at)`, but the real GitHub producer passes the
+   API's full ISO datetime. Neo4j raises `22007 Text cannot be parsed to a
+   Date`. The Neo4j driver logs the failure at session close and the consumer
+   still acks the signal, so this is silent data loss, not a DLQ event:
+   306 of 317 Repository nodes have `created_at`; the 11 without are from the
+   simulated run, and the consumer logged `Upserted ... entity_type=Repository`
+   for each one immediately after the error.
+
+Per the plan's STOP condition, neither was worked around in the simulator: the
+simulator's Repository `created_at` mirrors the real producer.
+
+Fix plans: `plans/069-person-merge-race.md` and
+`plans/070-neo4j-write-errors.md`. Step 3 resumes once both land.
+
+Observed at stop: `github_queue 0`, `jira_queue 0`, `confluence_queue 0`,
+`activity_signals_dlq 20`. Partial run wrote ~3,043 activity-timeline rows,
+~3,000 Neo4j signals, and Elasticsearch documents across the managed indexes.
+
+### Step 3 — resumed 2026-12-04 — COMPLETE
+
+After plans 069 and 070 landed, Step 3 was re-run on the **sim stack**
+(`docker compose -f docker-compose.yml -f docker-compose.sim.yml up -d --build`);
+the primary stack was stopped without `-v`. The consumer image was verified to
+contain the fixes before publishing (`grep -c "_execute"` → 22;
+`grep -c "substring($created_at, 0, 10)"` → 1).
+
+Evidence, all re-checked by the reviewer:
+
+- 33,325 signals published; `github_queue`, `jira_queue`, `confluence_queue` all
+  0; `activity_signals_dlq` 0 → 0; zero `[ERROR]` lines in the consumer log.
+- Neo4j: 16,308 canonical nodes; 0 legacy-format ids; 12 of 12 Repositories have
+  `created_at` (the 070 fix working end to end).
+- Elasticsearch: 18 managed indexes, 13,705 documents.
+- Postgres `activity_events`: 33,325 rows spanning the three-month window.
+- Gates: mypy clean, pylint 10.00/10, scoped flake8 clean, bandit clean,
+  `pytest -m unit tests -q` 2946 passed / 2 skipped.
+
+Two defects in Step 3's own code were found and fixed during the run:
+
+- `publish.py` `queue_depths` leaked one AMQP channel per poll, exhausting the
+  broker's 256-channel limit after ~21 minutes and crashing the publisher after
+  it had already published everything. Fixed by closing the channel in a
+  `finally` (and the connection only when it owns it). The DLQ check therefore
+  did not execute on this run; it was verified manually instead. Step 4's run
+  exercises the publisher's own drain/DLQ report for the first time.
+
+**Step 4 feasibility (measured, not estimated).** The consumer sustains
+~11–12 upserts/s (671 in 60 s, 1,271 in 120 s), so acme-small's 33,325 signals
+took ~50 minutes to drain — past the publisher's 30-minute drain timeout. At that
+rate the acme-default corpus (~622k signals) would take on the order of 15 hours.
+`docs/design/simulation-environment.md` §9's "tens of minutes" is wrong at this
+throughput and must be corrected in 4c, or the consumer's throughput addressed.
+
+### Step 4a + 4c — 2026-12-05 — COMPLETE (4b deferred)
+
+Packaging: `requirements.simulator.txt` (aio-pika, pydantic, pyyaml, requests —
+`requests` because `common/logger.py` imports it), `Dockerfile.simulator`, and
+the `simulation` compose service. Verified by the reviewer:
+`docker compose config -q` and the sim-stack variant both exit 0, and
+`docker compose -f docker-compose.yml -f docker-compose.sim.yml run --rm --no-deps
+simulation inspect --scenario acme-small` produces the expected org report.
+
+The Dockerfile needs `ENTRYPOINT ["python", "-m", "connectors.producers.simulator.main"]`
+with a default `CMD`: a bare `CMD` is replaced by `docker compose run`'s
+arguments rather than appended to, which made `run ... inspect` fail with
+`exec: "inspect": executable file not found in $PATH`.
+
+Documentation: `CLAUDE.md` gained the commands row, the services-table row, and
+the reference-documents row. `docs/design/simulation-environment.md` was
+corrected on five points — the §2/§9 space contradiction, the §9 sprint count,
+§6's joiners/leavers wording (now volume multipliers over a fixed roster, with
+the §11 promise table aligned), the §4 scenario-key tables, and §9's throughput
+figure (~11–12 signals/s, ~15 hours for acme-default). Reviewer checked the
+edits contain no plan references, no `file:line` citations, and no
+meta-explanations.
+
+`src/connectors/producers/simulator/README.md` (60 lines) documents what the
+simulator is, the sim-stack up/down commands with the shared-port and `down -v`
+warnings, the three subcommands plus the host-side invocation, the two scenarios
+with a pointer to §4, and the throughput reality. Its link to the design document
+resolves.
+
+Gates: mypy clean, pylint 10.00/10, scoped flake8 clean, bandit clean,
+`pytest -m unit tests -q` 2946 passed / 2 skipped.
+
+### Step 4b — DEFERRED
+
+The full-fidelity acme-default run was not executed. The measured consumer
+throughput (~11–12 signals/s) puts the ~636k-signal corpus at roughly 15 hours
+at one replica, which is the plan's own "unreasonable time" STOP condition. The
+primary-stack `docker compose run` verification for 4a could not be exercised
+because the two stacks share host ports and only the sim stack is up; the
+sim-stack `run` was verified instead.
+
+Remaining done-criteria not met: the full-fidelity run's sink counts, the
+collaboration-network edge check, and the §9 node-count comparison.
+
+Follow-up: the `simulation` service was a plain service, so every `docker compose
+up -d` started it, ran its default `inspect`, and left a dead container. It now
+carries `profiles: ["simulation"]`, so `up` skips it while
+`docker compose run --rm simulation ...` is unaffected (verified: `up` output and
+`ps -a` no longer list it; `run ... inspect` still exits 0). The README notes the
+profile. `restart: "no"` plus a default `inspect` command means it can never
+publish on its own.
+
+Follow-up: the simulator README gained a "Re-running and resetting" section —
+re-runs merge rather than truncate (Neo4j by id with last-writer-wins
+properties, Elasticsearch by canonical id, timeline deduped on
+`(source, entity_type, entity_id, event_time, content_hash)`); an identical
+re-run is only idempotent with a pinned window, because an unpinned one shifts
+with the run date; a second scenario or seed blends into the first because
+entity ids are structural; and the reset path is `down -v` with both `-f` flags.
+It also records that `scripts/clear_all_data.sh` cannot reset the simulation
+stack: its PostgreSQL step is hardwired to the base compose file and stops
+partway under `set -euo pipefail` after wiping Neo4j over the host port.
+
+Follow-up: `generate` looked hung on acme-default. Corpus generation is silent
+and takes ~93 s, and publish progress printed every `len(signals) // 20` signals
+(31,073 for the default corpus), so the first line arrived about five minutes
+in — and `emit` did not flush, so piped output could lag further. `emit` now
+flushes, both `generate` and `dump` announce the generation phase and print its
+duration, and publish progress is time-based (every ~2 s) with a lead line
+naming the total and rate. A stubbed-clock unit test in
+`tests/test_simulation_publish.py` covers the publish path.

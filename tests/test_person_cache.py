@@ -3,6 +3,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
+from neo4j.exceptions import ConstraintError
 
 from connectors.commons.person_cache import PersonCache
 from connectors.neo4j_db.models import Person, _is_account_id_stub, merge_person
@@ -383,3 +384,84 @@ def test_unique_constraint_failure_in_merge_is_logged_as_warning() -> None:
             patch("connectors.commons.person_cache.logger") as mock_logger:
         cache._try_merge_richer_person(MagicMock(), "jira::Person::x", "X", "a@x.com", None, None)
     mock_logger.warning.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Concurrent creation: a losing writer adopts the email owner
+# ---------------------------------------------------------------------------
+
+
+def test_conflict_adopts_the_winning_email_owner() -> None:
+    session = MagicMock()
+    session.run.side_effect = [
+        _SingleResult(None),                            # resolve: no owner yet
+        _SingleResult(None),                            # resolve: no node by id
+        _SingleResult({"id": "jira::Person::winner"}),  # adoption re-read
+    ]
+    cache = PersonCache()
+
+    with patch(
+        "connectors.commons.person_cache.merge_person",
+        side_effect=ConstraintError("email"),
+    ):
+        person_id, is_new = cache.get_or_create_person(
+            session, email="a@x.com", name="Alice",
+            provider="github", external_id="alice",
+        )
+
+    assert person_id == "jira::Person::winner"
+    assert is_new is False
+    assert cache._email_cache["a@x.com"] == "jira::Person::winner"
+    assert cache._provider_cache[("github", "alice")] == "jira::Person::winner"
+
+
+def test_conflict_with_no_owner_propagates() -> None:
+    session = MagicMock()
+    session.run.side_effect = [
+        _SingleResult(None),
+        _SingleResult(None),
+        _SingleResult(None),                            # adoption finds nothing
+    ]
+    cache = PersonCache()
+
+    with patch(
+        "connectors.commons.person_cache.merge_person",
+        side_effect=ConstraintError("email"),
+    ), pytest.raises(ConstraintError):
+        cache.get_or_create_person(
+            session, email="a@x.com", name="Alice",
+            provider="github", external_id="alice",
+        )
+
+
+def test_conflict_without_email_propagates() -> None:
+    session = MagicMock()
+    session.run.side_effect = [_SingleResult(None), _SingleResult(None)]
+    cache = PersonCache()
+
+    with patch(
+        "connectors.commons.person_cache.merge_person",
+        side_effect=ConstraintError("email"),
+    ), pytest.raises(ConstraintError):
+        cache.get_or_create_person(
+            session, email=None, name="Alice",
+            provider="github", external_id="alice",
+        )
+
+    email_queries = [c for c in session.run.call_args_list if "WHERE p.email" in c.args[0]]
+    assert email_queries == []
+
+
+def test_non_constraint_error_propagates() -> None:
+    session = MagicMock()
+    session.run.side_effect = [_SingleResult(None), _SingleResult(None)]
+    cache = PersonCache()
+
+    with patch(
+        "connectors.commons.person_cache.merge_person",
+        side_effect=ValueError("boom"),
+    ), pytest.raises(ValueError):
+        cache.get_or_create_person(
+            session, email="a@x.com", name="Alice",
+            provider="github", external_id="alice",
+        )

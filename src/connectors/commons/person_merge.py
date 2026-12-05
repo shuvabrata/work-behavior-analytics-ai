@@ -75,7 +75,7 @@ def rehome_person(session: Session, stale_person_id: str, canonical_person_id: s
     session.run(
         "MATCH (stale:Person {id: $stale_id}) DETACH DELETE stale",
         stale_id=stale_person_id,
-    )
+    ).consume()
     logger.info(
         f"Rehomed stale Person stub stale_id={stale_person_id} canonical_id={canonical_person_id} "
         f"relationships_migrated={migrated}"

@@ -24,8 +24,22 @@ Activate the virtualenv first (`source .venv/bin/activate`). Code lives in `src/
 | Style | `flake8` (max-line-length 120; `.pylintrc` allows 150) |
 | Security scan | `bandit -c .bandit.yml -r src/ -lll` |
 | Regenerate activity spec | `PYTHONPATH=src python scripts/generate_signal_activity_spec.py` |
+| Simulate data | `docker compose run --rm simulation generate --scenario acme-default` (or `inspect` / `dump`) |
 
 Full stack: `docker compose up -d`. One-shot producers/sync services are run manually: `docker compose run --rm github-producer` (or `jira-producer`, `confluence-producer`).
+
+### Second stack for simulation data
+
+`docker-compose.sim.yml` layers a fully separate stack over the default one, for simulation/demo data:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.sim.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.sim.yml down
+```
+
+Its `name: wba-sim` makes every named volume project-scoped as `wba-sim_<volume>`, and its `container_name:` overrides keep the two stacks' containers from colliding — `container_name` is a global daemon name, not project-scoped, so a merely *stopped* container from the other stack still blocks `up`. The two stacks publish the same host ports (443, 80, 5432, 5672, 7474, 7687, 8082, 9200, 9300, 15672) and must never run together.
+
+Always pass both `-f` flags. A bare `docker compose down -v` in this directory targets the default project and destroys the primary stack's volumes. The reset scripts (`scripts/clear_all_data.sh`, `clear_es_data.py`, `wipe_neo4j.py`, `flush_rabbitmq_queues.sh`) and `tests/test_auth_integration.py` reach the stack through host ports and the `wba-ai-*` container names, so they act on whichever stack is currently running, not on a named one.
 
 Shell/git/project commands in this repo are wrapped by the `rtk` token-optimizing proxy in harnesses that use it (e.g. `rtk git status`). Claude Code applies the rewrite automatically via a hook — there, do not hand-prefix.
 
@@ -58,6 +72,7 @@ API_BASE_URL=http://127.0.0.1:8000 PYTHONPATH=src \
 | `github-mcp` | GitHub MCP server | 8082 |
 | `github-producer`, `jira-producer`, `confluence-producer` | Fetch source APIs → RabbitMQ (one-shot) | — |
 | `signal-consumer` | Consume ActivitySignals from RabbitMQ → Neo4j | — |
+| `simulation` | Generate synthetic ActivitySignals → RabbitMQ (one-shot, on demand) | — |
 
 ### CI gates (`.github/workflows/pr_checks.yml`) — a PR fails if any fails
 
@@ -266,3 +281,4 @@ Consult these before working in the area; they define patterns that must be foll
 | `docs/design/INDEX_STRATEGY.md` | Neo4j indexes — consult before adding node lookups |
 | `docs/design/github-api-optimization.md` | GitHub producer/sync — incremental sync via `_last_synced_at` / `fully_synced` |
 | `docs/design/runtime-settings-design.md` | Runtime-mutable settings and the Settings UI |
+| `docs/design/simulation-environment.md` | Simulation work — the environment the simulator produces and the scenario file that describes it |

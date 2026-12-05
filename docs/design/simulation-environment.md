@@ -70,9 +70,9 @@ ACME
 ├── 6 divisions
 │   └── 6–9 teams each        (≈45 teams total, 8–15 people each)
 │       ├── 1–3 repositories
-│       ├── 1 Jira project
-│       └── 1 Confluence space
+│       └── 1 Jira project
 ├── ~15 shared platform repositories (many teams contribute)
+├── ~25 team Confluence spaces (a fraction of teams, set by `team_space_rate`)
 ├── ~8 cross-cutting Confluence spaces
 └── ~10 cross-team initiatives
 ```
@@ -138,7 +138,9 @@ components, assignees, reporters, and a real status workflow (To Do → In Progr
 
 ~25 **team spaces** plus ~8 **cross-cutting spaces**: Architecture, RFCs,
 Incident Postmortems, Onboarding, Engineering Handbook, Product Specs, Runbooks,
-Meeting Notes.
+Meeting Notes. A team space is created for a fraction of teams, controlled by
+`organization.team_space_rate`; at the default rate that is 25 team spaces across
+45 teams, not one space per team.
 
 Pages form real trees via `CHILD_OF`, accumulate versions (so `MODIFIED` fires
 repeatedly on long-lived pages), and attract comments with `@`-mentions.
@@ -264,6 +266,21 @@ additionally declare **explicit teams** that override the generated ones.
 Explicit declarations exist so that a narrative arc can refer to a specific team
 by name and have it exist.
 
+The remaining `organization` keys are optional and default to ACME's values:
+
+| Key | Meaning |
+|---|---|
+| `shared_repositories` | Platform repositories many teams contribute to; each entry has `full_name`, `language`, and `teams` |
+| `archived_repositories` | Legacy repositories whose activity declines to zero partway through the window |
+| `projects` | Explicit Jira projects, each with `key`, `name`, and `kind` (`cross_cutting`, `service_management`, `bug_tracking`) |
+| `spaces` | Explicit cross-cutting Confluence spaces, each with `key`, `name`, and `kind` |
+| `team_projects` | Generate one Jira project per team (`true`) or not (`false`) |
+| `team_space_rate` | Fraction of teams that get their own Confluence space |
+| `seniority_mix` | Seniority weights used when a team is staffed |
+| `product_manager_ratio` | Product managers per team |
+| `epics_per_project` | Epics generated per project |
+| `initiatives` | Cross-project initiatives to generate |
+
 ### `identity`
 
 Controls how people are represented across the three connectors. See §5.
@@ -363,6 +380,9 @@ volume:
   pages_per_engineer_day: 0.15
   files_per_repo: [100, 500]
   file_churn_zipf_exponent: 1.1
+  files_touched_ratio: 0.55         # fraction of a repo's file tree that sees churn
+  github_issue_share: 0.08          # share of Issues filed on GitHub rather than Jira
+  blogposts_per_page: 0.02          # blogposts per page definition
 ```
 
 ---
@@ -410,17 +430,22 @@ looks like every other month. The default scenario therefore declares eight
 | Arc | Window | Effect | What it makes non-trivial |
 |---|---|---|---|
 | **Platform migration** | months 2–4 | Platform division commits +60%, cross-team reviews ×2, new repository created | trend detection, cross-team collaboration, repository growth |
-| **Hiring wave** | from month 3 | +40 engineers join, mostly Junior, with a ramping activity curve | tenure analytics, onboarding pages, junior-heavy review load |
+| **Hiring wave** | from month 3 | organization-wide volume ×1.075 | volume trend, junior-heavy review load |
 | **Reorg** | month 4 | 3 teams change division; managers change | `REPORTS_TO` and `MANAGES` churn, shift in community structure |
 | **Release crunch** | month 5 | sprint overrun, weekend commits, PR review latency up | burnout signals, long-lived PRs, review bottlenecks |
-| **Attrition** | months 5–6 | 25 people stop contributing; their open work is reassigned | orphaned work, knowledge-loss queries, contributor drop-off |
+| **Attrition** | months 5–6 | organization-wide volume ×0.953 | contributor drop-off |
 | **Holiday dip** | month 6 | regional holidays, organization-wide volume −30% | seasonality, timezone-aware dips |
 | **Incident** | month 3 | one incident spikes cross-team activity over 48 hours, followed by a postmortem page | cross-team bridging edges, the postmortem space |
 | **Documentation push** | month 2 | Confluence activity +80% for three weeks | co-authorship layers, mentions |
 
+The roster is fixed for the whole window. No arc adds or removes people: the
+hiring wave and attrition arcs are **volume multipliers** on the existing
+population, so tenure, onboarding, and knowledge-loss analytics stay flat within
+a run rather than showing a cohort that joins or leaves.
+
 Arcs interact, and the interactions are themselves realistic: the hiring wave
-overlapping the release crunch produces a junior overload that shows up as
-elevated review latency and bug rates.
+overlapping the release crunch produces an elevated activity load that shows up
+as higher review latency and bug rates.
 
 Each arc is individually toggleable, so a flat baseline is available by disabling
 all of them.
@@ -495,7 +520,7 @@ The default scenario produces approximately:
 | Issue | ~30,000 | |
 | Epic | ~300 | |
 | Initiative | ~10 | |
-| Sprint | ~650 | per-project, ~13 per project |
+| Sprint | ~585 | generated per team project only, ~13 each (45 team projects) |
 | Project | ~57 | 45 team + 10 cross-cutting + service-management + bug-tracking |
 | Page | ~10,000 | with version history |
 | Blogpost | ~200 | |
@@ -508,9 +533,12 @@ activity on — are both what makes the layer meaningful and what makes it
 expensive. Lower `volume.files_per_repo` or raise `file_churn_zipf_exponent` to
 concentrate churn on fewer files.
 
-A full-fidelity backfill takes on the order of **tens of minutes**, because the
-consumer processes one message at a time per queue and performs a Neo4j write, an
-Elasticsearch write, and a timeline write for every signal.
+A full-fidelity backfill is slow: the consumer processes one message at a time per
+queue and performs a Neo4j write, an Elasticsearch write, and a timeline write for
+every signal, sustaining roughly **11–12 signals per second**. The default
+scenario's ~636,000 signals therefore take on the order of **15 hours** to drain,
+while a small scenario of ~33,000 signals takes about **50 minutes**. Publish at a
+rate the consumer can keep up with, or run a scaled-down scenario for iteration.
 
 ---
 
@@ -562,12 +590,13 @@ docker compose run --rm simulation generate --scale 0.1 --months 1
 
 ### Clearing data between runs
 
-`generate` republishes the whole corpus and does not clear anything first. Neo4j
-upsert is idempotent on `event_time`, but relationships accumulate, so running
-twice against a dirty graph leaves the union of both runs. Clear the sinks first
-with the repository's reset script, which truncates the Postgres activity tables,
-flushes the RabbitMQ queues, deletes and recreates the Elasticsearch indexes, and
-wipes Neo4j.
+`generate` republishes the whole corpus and does not clear anything first.
+Replaying the same corpus in the same order is idempotent — each entity is merged
+on its id and ends at the same values — but **relationships accumulate**, so
+running twice against a dirty graph leaves the union of both runs. Clear the sinks
+first with the repository's reset script, which truncates the Postgres activity
+tables, flushes the RabbitMQ queues, deletes and recreates the Elasticsearch
+indexes, and wipes Neo4j.
 
 > **Republishing a different scenario without clearing is the main footgun.** Two
 > scenarios produce two different organizations with different entity ids, so the
@@ -589,9 +618,9 @@ table maps the two.
 | Search | any domain's vocabulary | Distinct, domain-appropriate text across all 17 managed indexes |
 | AI agent queries | default scenario | Every documented entity type and relationship type present, so generated Cypher has something to match |
 | Activity timeline | any person | Six months of events with timezone-correct clustering; cross-provider lanes merged via `MAPS_TO` |
-| Tenure and onboarding analytics | the hiring wave arc | A cohort of low-tenure engineers with rising activity from month 3 |
+| Tenure analytics | default scenario | A stable tenure spread; no arc adds or removes people, so tenure does not change within a run |
 | Burnout and review-bottleneck signals | the release crunch arc | Weekend commits, rising PR age, review latency spike in month 5 |
-| Orphaned work and knowledge loss | the attrition arc | Open issues and PRs whose assignee stopped contributing |
+| Contributor drop-off | the attrition arc | A visible fall in organization-wide volume in months 5–6 |
 | Seasonality | the holiday dip arc | A visible organization-wide volume trough in month 6 |
 | Duplicate-identity handling | fragmentation at default rates | ~20 unmerged Person nodes; the rest merged cleanly |
 | Issue traceability | compare divisions | Platform near 80–90% commit-to-issue linkage; a low-discipline team near 10% |

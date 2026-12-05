@@ -31,11 +31,26 @@ string shares the same UTC offset and format**.
 
 The Confluence producer writes these timestamps with `.isoformat()` on a
 timezone-aware datetime, which preserves whatever offset the source supplied.
-A `+05:30` value and a `+00:00` value for the same instant compare as different
-strings, so `first_interaction_at` and `last_interaction_at` can be **swapped** —
-silently, with no error. Those two properties are surfaced in the UI
-(`src/ui/pages/search.py` renders `last_interaction_at`), so the user sees the
-wrong "last interacted" date.
+Two values for the same instant with different offsets compare as different
+strings, so a set whose raw-string order is the reverse of its chronological
+order is reported wrongly — `first_interaction_at` and `last_interaction_at`
+come out **swapped**, silently, with no error.
+
+The affected values are consumed as *data*, not as display text. Every
+consumer orders or buckets by `last_interaction_at`, so a swap is an incorrect
+ordering or a wrong `date()` bucket, not merely a wrong label:
+
+- `queries_catalog/person/commented_on.yaml:26-27` — selects
+  `r.last_interaction_at AS last_comment` and `ORDER BY r.last_interaction_at DESC`;
+- `queries_catalog/person/reacted_to.yaml:25-26` — same, `last_reaction`;
+- `queries_catalog/confluence/comment_resolution_trend.yaml:15` — buckets by
+  `date(c.first_interaction_at)`, so a swapped first moves the comment to the
+  wrong day;
+- `src/ui/pages/search.py:318` — the Person "activity window" buttons filter on
+  `r.last_interaction_at >= datetime() - duration(...)`, so a swapped bound
+  changes which neighbours the window returns. (Note: this is a Cypher filter,
+  not a rendered field — the query catalog entries above are where the values
+  are actually *displayed*.)
 
 Plan 073 stops the epoch sentinel reaching these values, which removes the most
 common trigger. This plan fixes the comparison itself so any mixed-offset data is
@@ -84,8 +99,14 @@ comparison, write back the original string.
 
 ### Repo conventions to follow
 
-- The file already has module-level helpers with full annotations and a
-  `logger` import. Match that style.
+- The file has module-level private helpers with full annotations. Match that
+  style. It has **no** `logger` import today — its dataclasses print via
+  `print_cli` — so you must add one (Step 1); see the import-ordering note there.
+- Logging here must go through `from common.logger import logger`, never
+  `print()` (repo rule). This is safe in this module: `src/common/` is copied
+  into every image, and `models.py` is imported only by consumer-side modules
+  (`consumers/sinks/neo4j_sink.py`, `commons/*`), all of which already run with
+  `common` on the path.
 - Timestamps arriving here are ISO-8601 strings produced by
   `.isoformat()` on timezone-aware datetimes, but defensive code must tolerate
   a naive value or an unparseable one without raising — the consumer must not
@@ -127,9 +148,26 @@ comparison, write back the original string.
 
 ### Step 1: Add a comparison helper
 
-Add a module-level helper near the other private helpers at the top of
-`src/connectors/neo4j_db/models.py` (the file already imports `datetime`; if
-`timezone` is not imported, add it to that import):
+`src/connectors/neo4j_db/models.py` imports **neither** `datetime`, `timezone`,
+nor a `logger`. Its only import block is lines 4-12; the 45 `datetime(...)`
+occurrences in the file are inside Cypher query strings, not Python imports.
+Add these **two** lines, keeping the alphabetical order pylint and flake8
+enforce:
+
+```python
+from datetime import datetime, timezone
+from common.logger import logger
+```
+
+Place `from datetime import datetime, timezone` between `from dataclasses import
+dataclass, asdict, field` and `from typing import Optional, List, Dict, Any`.
+Place `from common.logger import logger` after `from connectors.neo4j_db.node_base
+import GraphNode` (pylint's `wrong-import-order` ranks `common` and `connectors`
+as first-party, so both go in that final block; `datetime` is stdlib and must
+precede them).
+
+Then add a module-level helper near the other private helpers at the top of the
+file (`_has_value`, `_execute`):
 
 ```python
 def _ordered_timestamp_bounds(values: list[Any]) -> tuple[Optional[str], Optional[str]]:
@@ -138,17 +176,22 @@ def _ordered_timestamp_bounds(values: list[Any]) -> tuple[Optional[str], Optiona
     Compares parsed instants, not raw strings: ISO-8601 text only sorts
     chronologically when every value shares one UTC offset.
 
-    Unparseable values are **dropped**, not returned — the result is fed to
-    Cypher's ``datetime($x)``, which raises on text it cannot parse.  Dropping
-    is safe: a malformed edge simply does not contribute a bound.
-    Returns ``(None, None)`` when *values* is empty or nothing parses.
+    Unparseable values are **dropped** and logged, not returned — the result is
+    fed to Cypher's ``datetime($x)``, which raises on text it cannot parse.
+    Dropping is safe for the request: a malformed edge simply does not
+    contribute a bound.  It is *not* invisible — the warning exists so the bad
+    data can be found.  Returns ``(None, None)`` when *values* is empty or
+    nothing parses.
     """
     parsed_values: list[tuple[float, str]] = []
     for value in values:
-        text = str(value)
+        text = str(value).strip()
+        if not text:
+            continue
         try:
             parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
         except (ValueError, TypeError):
+            logger.warning(f"Dropping unparseable interaction timestamp {value!r}")
             continue
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
@@ -165,10 +208,18 @@ Sorting on `(timestamp, text)` makes the order **deterministic** when two
 values share an instant, and returning the original `text` keeps the parameter
 an ISO string for `datetime($first_at)`.
 
-Note the deliberate behaviour change: an unparseable value is no longer passed
-through to Cypher. Today `min()` over strings would return it and
-`datetime($x)` would raise, failing the whole aggregation — dropping it is
-strictly safer.
+Note the two deliberate behaviour changes, both justified. First, an unparseable
+value is no longer passed through to Cypher. What the old `min()`/`max()` did
+with one depended on the value: a value like `"not-a-date"` was non-empty and
+lexicographically large, so it was **returned** and `datetime($x)` then raised,
+nacking the whole signal to the DLQ (see the consumer's write path at
+`src/connectors/consumers/main.py:193`); an **empty string** was falsy, so no
+bound was written at all. Dropping is strictly better than both — the signal
+still lands — and the warning makes the drop observable. Second, the
+`text.strip()` + `if not text: continue` guard means a whitespace-only value is
+skipped silently rather than logged as unparseable; that is intentional
+(whitespace is not "bad data", it is "no data"), and it is why the empty-string
+test in the test plan expects no warning.
 
 **Verify**: `mypy src/connectors/neo4j_db/models.py` → exit 0
 
@@ -217,21 +268,44 @@ Model the structure on `tests/producers/github/test_github_event_time.py`
 Import the helper directly:
 `from connectors.neo4j_db.models import _ordered_timestamp_bounds`.
 
+For the warning tests, use pytest's `caplog` at `WARNING` level with
+`propagate` left on; the shared logger in `common.logger` writes through
+Python's `logging`, and `tests/producers/github/test_github_event_time.py`
+already asserts on log records (`caplog`) — follow that pattern.
+
 Cover:
-- **The regression this plan fixes**: two values for the *same instant* with
-  different offsets — e.g. `"2026-03-01T10:00:00+00:00"` and
-  `"2026-03-01T15:30:00+05:30"` — must not reorder a third, genuinely later
-  value. Assert that `first_at` is the chronologically earliest and `last_at`
-  the latest, and demonstrate the case where naive string `min()`/`max()` would
-  have chosen differently (add an assertion on the *raw string* ordering in a
-  comment or a separate test to document why the fix is needed).
-- A mixed-offset list where the correct earliest is **not** the string-smallest.
+- **The regression this plan fixes**: a list whose string order is the
+  *reverse* of its chronological order. Use
+  `["2026-03-01T10:00:00+00:00", "2026-03-01T15:00:00+05:30"]` — the second
+  value is the *earlier* instant (`15:00+05:30` == `09:30Z`) but the
+  lexicographically *larger* string. Assert `first_at` is the `+05:30` value
+  and `last_at` is the `+00:00` value. This example is mandatory in the test
+  suite, because it is the only shape that **fails under the old
+  `min()`/`max()` implementation**: verify that by eye — naive `min()`/`max()`
+  return these two in the opposite order, so a helper that forgot to parse
+  would fail the test.
+  Do **not** substitute two values for the *same instant* (e.g. `10:00+00:00`
+  and `15:30+05:30`) as the regression case: they are inherently
+  indistinguishable by any comparison rule, so both the old and new code pass
+  — such a pair tests determinism, not ordering.
+- **Determinism**: a same-instant pair with different offsets, e.g.
+  `["2026-03-01T10:00:00+00:00", "2026-03-01T15:30:00+05:30"]`, must return a
+  stable result across repeated calls (the `(timestamp, text)` sort key
+  guarantees this). This is a separate test from the regression above.
+- A mixed-offset list already covered by the regression case above; no separate
+  fixture needed.
 - A list of one value returns that value for both bounds.
 - An empty list returns `(None, None)`.
 - A mixed list containing an unparseable value (`"not-a-date"`) returns the
   parseable bounds and **never** returns the unparseable text — this is the
   guarantee that `datetime($x)` in Cypher can never receive text it would reject.
-- A list where *every* value is unparseable returns `(None, None)`.
+  Assert with `caplog.at_level(logging.WARNING)` that exactly one
+  `"Dropping unparseable interaction timestamp"` record was emitted.
+- A value that is whitespace-only or `""` is skipped, and **emits no warning**
+  (it is "no data", not "bad data") — assert `caplog` recorded nothing and the
+  other bounds are returned unchanged.
+- A list where *every* value is unparseable returns `(None, None)` and logs one
+  warning per bad value.
 - A naive ISO value (`"2026-03-01T10:00:00"`) is treated as UTC.
 
 **Verify**: `pytest -m unit tests/test_edge_timestamp_ordering.py -q` → all pass;
@@ -247,7 +321,7 @@ Machine-checkable. ALL must hold:
 - [ ] `mypy src/` exits 0
 - [ ] `pylint src --score=y` reports ≥ 10.0
 - [ ] `flake8` exits 0
-- [ ] The `datetime($first_at)` / `datetime($last_at)` Cypher writes are unchanged (`git diff` shows only the comparison lines and the new helper)
+- [ ] The `datetime($first_at)` / `datetime($last_at)` Cypher writes are unchanged, and `git diff` shows only four things: the two new import lines, the new helper, the two replaced comparison lines, and the `plans/README.md` status row
 - [ ] No files outside the in-scope list are modified (`git status`)
 - [ ] `plans/README.md` status row updated
 
@@ -265,6 +339,13 @@ Stop and report back (do not improvise) if:
   anywhere else with a different ordering assumption.
 - `mypy src/` objects to the helper's return type — report the exact error
   rather than widening it to `Any` everywhere.
+- `pylint` reports an import-order violation (`wrong-import-order`) for the new
+  `from common.logger import logger` line — report the exact message instead of
+  guessing at the ordering; the precedent is `src/connectors/commons/person_cache.py`
+  (stdlib, then `common.*`, then `connectors.*`).
+- Importing `models.py` in a *test* fails with `ModuleNotFoundError: common` —
+  that means the runner is missing `PYTHONPATH=src`; check `pytest.ini` rather
+  than adding a `sys.path` hack.
 
 ## Maintenance notes
 
@@ -276,9 +357,11 @@ Stop and report back (do not improvise) if:
   which parses ISO text. Converting the Python side to `datetime` objects would
   require a different Neo4j parameter type and is unnecessary for correct
   ordering.
-- **Reviewer should scrutinise**: that the sort is total (the `str` tiebreaker
-  is present) and that unparseable values sort *last* rather than first — the
-  latter would silently pin `first_at` to garbage.
+- **Reviewer should scrutinise**: that the sort key is the tuple
+  `(timestamp, text)`, not a bare float — the `text` tiebreaker is what makes
+  two same-instant values deterministic. Unparseable values are **dropped**
+  before the sort, so they can never pin `first_at`; do not "improve" this by
+  making them sort last — Cypher's `datetime($x)` would then raise on them.
 - **Deferred**: existing aggregated edges with swapped bounds are not recomputed
   by this plan. A re-aggregation pass is out of scope; note in the PR whether a
   backfill is wanted.

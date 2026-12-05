@@ -9,11 +9,12 @@ Index of plans in `plans/`. A completed plan is removed when it lands, so an abs
 | 071 | Make simulated Confluence page versions chronological | P2 | S | — | DONE — 0 inverted on acme-small (396) and acme-default (4141); 7 new tests; unit 2953 passed |
 | 068 | Rebuild the simulation as a first-class ActivitySignal producer | P2 | XL | 069, 070 | Steps 1–3, 4a, 4c DONE (packaging, docs, README; Step 3 DLQ 0 on the sim stack). Step 4b DEFERRED — full acme-default run is ~15 h at the measured ~11–12 signals/s |
 | 073 | Stop Confluence persisting the epoch sentinel as entity data | P1 | M | — | DONE — uncommitted on `feature/epoch_date_time_fix`; unit 2987 passed; attributes and edge `timestamp` no longer carry the epoch |
-| 074 | Treat an unknown Confluence last-modified date as "fetch the body" | P1 | S | 073 | DONE — uncommitted on `feature/epoch_date_time_fix`; unit 2988 passed; gate reads `is not None`; new test drops to 0 body fetches under the pre-073 epoch fallback, so it pins the behaviour |
+| 074 | Treat an unknown Confluence last-modified date as "fetch the body" | P1 | S | 073 | DONE — landed in `f6c1dbf9` on `feature/epoch_date_time_fix`; unit 2988 passed; gate reads `is not None`; new test drops to 0 body fetches under the pre-073 epoch fallback, so it pins the behaviour |
 | 075 | Compare interaction timestamps as datetimes, not strings | P2 | S | 073 | TODO |
 | 076 | Tell "the source has no date" apart from "we asked for the wrong field" | P1 | M | 073 | TODO — dependency re-pointed, see note |
 | 077 | Make the Elasticsearch `event_time` field tolerate a malformed value | P3 | S | — | TODO |
 | 078 | Accept a NULL `event_time` end-to-end instead of the epoch sentinel | P2 | L | — | TODO |
+| 079 | Make simulator GitHub Person relationship targets resolve to the canonical Person | P1 | S | — | DONE — verified on a live acme-small run: bare stubs 515 → 0, stub-held commits 1,653 → 0, all 63 people carry both commit and Jira/Confluence activity |
 
 ## Recommended execution order
 
@@ -77,6 +78,10 @@ diff hard to review and the migration hard to roll back.
   not by itself stop the sentinel being written — that follow-on depends on
   plan 076's per-entity classification. 078 is a prerequisite for that producer
   change, not a replacement for it.
+- **079 is independent of 073–078** and of the sentinel work. It is a simulator
+  defect: GitHub Person relationship targets carry only the login, so the
+  consumer's resolver falls through to a raw canonical key and creates a
+  property-less stub. Separate area, can ship at any time.
 
 ## Sentinel-module relocation — RESOLVED
 

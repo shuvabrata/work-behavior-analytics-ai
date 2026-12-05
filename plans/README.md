@@ -14,6 +14,7 @@ Index of plans in `plans/`. A completed plan is removed when it lands, so an abs
 | 077 | Make the Elasticsearch `event_time` field tolerate a malformed value | P3 | S | — | TODO |
 | 078 | Never fabricate a timestamp — store `NULL` end-to-end | P1 | XL | — | TODO — supersedes the deleted 076 |
 | 079 | Make simulator GitHub Person relationship targets resolve to the canonical Person | P1 | S | — | DONE — verified on a live acme-small run: bare stubs 515 → 0, stub-held commits 1,653 → 0, all 63 people carry both commit and Jira/Confluence activity |
+| 080 | Drop the redundant `Z`-to-`+00:00` replace from ISO parsing | P3 | S | 075 | TODO — 22 sites in 17 files; no-op on 3.14 (0 divergences across all real input shapes); also deletes 2 comments stating the stale 3.10 rationale |
 
 ## Recommended execution order
 
@@ -72,6 +73,13 @@ and the migration hard to roll back. Wave 1 is DONE, so this no longer blocks.
   `first_interaction_at` / `last_interaction_at`. Both are needed; neither alone
   is sufficient.
 - **075 is independent of 078 and 074.**
+- **075 → 080.** 075 removed the `Z`-to-`+00:00` replace from the one new call
+  site it created (`neo4j_db/models.py`) after establishing it is a no-op on
+  3.14. 080 finishes the sweep across the 22 remaining pre-existing sites in 17
+  files. It depends on 075 only in the sense that 075 set the precedent; the
+  edits are independent, so 080 can run at any time. **080 must not touch
+  `models.py`** — 075 already cleaned it, and a `replace("Z"` still appearing
+  there would mean 075 was reverted.
 - **077 is independent of everything else** — it is a schema-mapping hardening
   that came out of verifying null handling across the three stores. It can ship
   at any time.

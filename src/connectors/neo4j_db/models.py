@@ -6,10 +6,12 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass, asdict, field
+from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 from neo4j import Session
 
 from connectors.neo4j_db.node_base import GraphNode
+from common.logger import logger
 
 
 def _has_value(props: Dict[str, Any], key: str) -> bool:
@@ -33,6 +35,34 @@ def _execute(session: Session, query: str, **params: Any) -> None:
     which logs and discards it — the caller then acks as if the write succeeded.
     """
     session.run(query, **params).consume()
+
+
+def _ordered_timestamp_bounds(values: list[Any]) -> tuple[Optional[str], Optional[str]]:
+    """Return the earliest and latest of *values* as ISO strings.
+
+    Compared as parsed instants: ISO-8601 text only sorts chronologically when
+    every value shares one UTC offset. Unparseable values are dropped with a
+    warning, because the result feeds Cypher's ``datetime($x)``, which raises on
+    text it cannot parse.
+    """
+    parsed_values: list[tuple[datetime, str]] = []
+    for value in values:
+        text = str(value).strip()
+        if not text:
+            continue
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            logger.warning(f"Dropping unparseable interaction timestamp {value!r}")
+            continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed_values.append((parsed, text))
+
+    if not parsed_values:
+        return None, None
+
+    return min(parsed_values)[1], max(parsed_values)[1]
 
 
 # ============================================================================
@@ -1901,8 +1931,7 @@ def replace_snapshot_interaction_relationships(
             if r.properties.get("timestamp") or r.properties.get("last_interaction_at")
         ]
         count = len(rels)
-        first_at = min(timestamps) if timestamps else None  # type: ignore[type-var]
-        last_at = max(timestamps) if timestamps else None  # type: ignore[type-var]
+        first_at, last_at = _ordered_timestamp_bounds(timestamps)
 
         set_clauses = ["r.count = $count"]
         params: Dict[str, Any] = {

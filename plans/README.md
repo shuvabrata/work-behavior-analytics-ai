@@ -10,10 +10,9 @@ Index of plans in `plans/`. A completed plan is removed when it lands, so an abs
 | 068 | Rebuild the simulation as a first-class ActivitySignal producer | P2 | XL | 069, 070 | Steps 1–3, 4a, 4c DONE (packaging, docs, README; Step 3 DLQ 0 on the sim stack). Step 4b DEFERRED — full acme-default run is ~15 h at the measured ~11–12 signals/s |
 | 073 | Stop Confluence persisting the epoch sentinel as entity data | P1 | M | — | DONE — uncommitted on `feature/epoch_date_time_fix`; unit 2987 passed; attributes and edge `timestamp` no longer carry the epoch |
 | 074 | Treat an unknown Confluence last-modified date as "fetch the body" | P1 | S | 073 | DONE — landed in `f6c1dbf9` on `feature/epoch_date_time_fix`; unit 2988 passed; gate reads `is not None`; new test drops to 0 body fetches under the pre-073 epoch fallback, so it pins the behaviour |
-| 075 | Compare interaction timestamps as datetimes, not strings | P2 | S | 073 | TODO |
-| 076 | Tell "the source has no date" apart from "we asked for the wrong field" | P1 | M | 073 | TODO — dependency re-pointed, see note |
+| 075 | Compare interaction timestamps as datetimes, not strings | P2 | S | 073 | DONE — uncommitted on `feature/epoch_date_time_fix`; `_ordered_timestamp_bounds` parses before comparing; 8 new tests; mypy 375 files clean; pylint 10.00/10; no new flake8 violations |
 | 077 | Make the Elasticsearch `event_time` field tolerate a malformed value | P3 | S | — | TODO |
-| 078 | Accept a NULL `event_time` end-to-end instead of the epoch sentinel | P2 | L | — | TODO |
+| 078 | Never fabricate a timestamp — store `NULL` end-to-end | P1 | XL | — | TODO — supersedes the deleted 076 |
 | 079 | Make simulator GitHub Person relationship targets resolve to the canonical Person | P1 | S | — | DONE — verified on a live acme-small run: bare stubs 515 → 0, stub-held commits 1,653 → 0, all 63 people carry both commit and Jira/Confluence activity |
 
 ## Recommended execution order
@@ -26,19 +25,18 @@ attributes) and is the prerequisite for the other two. 074 and 075 are small and
 independent of each other, so they can be done in either order after 073.
 
 **Wave 2 — make future breakage visible.**
-076 (needs 073 in place, because it re-classifies the same Confluence sites) and
-077 (fully independent, ~1 hour, can be done at any point). 077's Step 4 is an
-**operator-only** live ES mapping update — the executor must not run it.
+077 alone (fully independent, ~1 hour, can be done at any point). Its Step 4 is
+an **operator-only** live ES mapping update — the executor must not run it.
 
-**Wave 3 — the schema change.**
+**Wave 3 — stop fabricating timestamps.**
 078 alone. It is the only plan with an Alembic migration and the only HIGH-risk
-one; run it in its own change with the stack available, and not bundled with
-Wave 1. After it lands, the follow-on (producers emitting `None` instead of the
-sentinel) becomes possible — that work is not yet planned.
+one, and it spans both halves in one change: the schema that makes `NULL`
+storable, and the producers that emit it. Run it in its own change with the
+stack available, and not bundled with Wave 1.
 
 Do **not** run Wave 1 and Wave 3 in the same branch: 073 keeps the epoch for
-`event_time` while 078 makes `event_time` nullable, and mixing them makes the
-diff hard to review and the migration hard to roll back.
+`event_time` while 078 retires it, and mixing them makes the diff hard to review
+and the migration hard to roll back. Wave 1 is DONE, so this no longer blocks.
 
 ## Dependency notes
 
@@ -51,10 +49,18 @@ diff hard to review and the migration hard to roll back.
   reached 069's `except`. 070's consuming `_execute` helper makes the write
   raise at the seam, which is what let 069's catch/adopt work. The dependency is
   discharged; 069 is implemented and green.
+- **076 was deleted and absorbed into 078.** It classified a failed timestamp
+  lookup with a `TimestampStatus` enum while *keeping* the epoch sentinel as the
+  emitted value. That was over-engineering: the classification is a one-bit
+  call-site decision that selects the log level, not a type. **078 now carries
+  both rules** — an absent date is `None`/`NULL`, and a missing date that should
+  be present is an ERROR plus `None`, never a fabricated value. 078 also picks up
+  the three `datetime.now()` fabrication sites 076 never covered
+  (`github/map_github.py`, `process_issues.py`, `process_single_pr.py`).
 - **072 was deleted.** It held the "keep the epoch sentinel and render it
-  'date unknown'" approach; the decision is now to store `NULL` instead (plan
-  078). The two plans that referenced it (073, 076) have been updated — see
-  "Sentinel-module relocation — RESOLVED" below. No stale references remain.
+  'date unknown'" approach; the decision is now to store `NULL` (plan 078). The
+  plan that referenced it (073) has been updated — see "Sentinel-module
+  relocation — RESOLVED" below. No stale references remain.
 - **073 → 074.** 074 is a test-and-clarify change on the body-fetch gate that
   073 alters: 073 makes `_content_last_updated_at` return `""` instead of the
   epoch string, which flips the gate from "always skip" to "always fetch" for
@@ -65,19 +71,21 @@ diff hard to review and the migration hard to roll back.
   the string-vs-datetime comparison so a mixed UTC offset cannot swap
   `first_interaction_at` / `last_interaction_at`. Both are needed; neither alone
   is sufficient.
-- **075 is independent of 076 and 074.** 076 now depends on 073 (it needs 073's
-  Confluence changes in place first).
+- **075 is independent of 078 and 074.**
 - **077 is independent of everything else** — it is a schema-mapping hardening
   that came out of verifying null handling across the three stores. It can ship
   at any time.
-- **078 is the chosen approach for unknown timestamps** (store `NULL`). It
-  requires a Pydantic change, an Alembic migration, `NULLS NOT DISTINCT` on the
-  dedup constraint, `NULLS LAST` on every ordering, and a rewritten keyset
-  predicate.
-- **078 deliberately leaves producers untouched.** Making `None` storable does
-  not by itself stop the sentinel being written — that follow-on depends on
-  plan 076's per-entity classification. 078 is a prerequisite for that producer
-  change, not a replacement for it.
+- **078 is the chosen approach for unknown timestamps** (store `NULL`) and now
+  covers the producers too, in one change. Schema side: a Pydantic change, an
+  Alembic migration, `NULLS NOT DISTINCT` on the dedup constraint, `NULLS LAST`
+  on every ordering, and a rewritten keyset predicate. Producer side: every
+  epoch and `now()` fabrication replaced by `None`, with an ERROR only at the
+  sites whose source API always returns the field.
+- **078 subsumes 076.** There is no separate "make it storable" then "make
+  producers emit it" split — 078 does both, because a schema that accepts `NULL`
+  while every producer still writes the sentinel would leave the new path
+  exercised by tests alone. 078 also depends on 073 having landed for the
+  Confluence sites it rewrites; 073 is DONE.
 - **079 is independent of 073–078** and of the sentinel work. It is a simulator
   defect: GitHub Person relationship targets carry only the login, so the
   consumer's resolver falls through to a raw canonical key and creates a
@@ -86,20 +94,18 @@ diff hard to review and the migration hard to roll back.
 ## Sentinel-module relocation — RESOLVED
 
 Deleting 072 removed the only plan that created
-`src/common/activity_signal/sentinel.py`, which 073 and 076 had imported. The
-decision (**drop the shared module**) is applied to both plans:
+`src/common/activity_signal/sentinel.py`. The decision (**drop the shared
+module**) is applied to 073:
 
 - **073** no longer depends on anything. Its edge-timestamp helper compares
   against the producer's own `_EPOCH` local (`confluence/main.py:65`) directly —
   no import.
-- **076** creates `src/common/activity_signal/timestamp_status.py` itself
-  (`TimestampStatus` + `resolve_expected_timestamp`), and depends on 073. Each
-  producer passes its own sentinel via the resolver's new `fallback=` parameter,
-  so no shared constant is introduced and no emitted value changes.
 
-`src/common/activity_signal/sentinel.py` is **not** to be created —
-`plans/076-timestamp-contract-validation.md` carries a done-criterion asserting
-its absence.
+`src/common/activity_signal/sentinel.py` is **not** to be created, and 078
+carries a done-criterion asserting its absence. 078 also deletes the per-producer
+`_EPOCH` locals outright, so no sentinel remains anywhere. The
+`src/common/activity_signal/timestamp_status.py` module that 076 would have
+created is likewise dropped — see the dependency note on 076 above.
 
 ## Storage-layer verification (2026-12-05)
 
@@ -139,10 +145,11 @@ what "unknown" may be stored as:
 
 - **Jira Project/Person, Confluence Person, GitHub Team/Person epoch
   fallbacks**: not bugs. Their source APIs genuinely have no timestamp field, so
-  the sentinel is honest. Plan 076 deliberately leaves them unclassified. (GitHub
-  Team's `created_at` *is* obtainable via a second PyGithub request, but the
-  current absence is not treated as a contract violation — revisit only if team
-  dates are needed downstream.)
+  the absence is honest. 078 makes them `None` but deliberately logs nothing for
+  them — an ERROR there would fire on every scan and train operators to ignore
+  the alert. (GitHub Team's `created_at` *is* obtainable via a second PyGithub
+  request, but the current absence is not treated as a contract violation —
+  revisit only if team dates are needed downstream.)
 - **`humanize_duration` "future timestamp → just now"** (`src/domain/timezone.py:67-70`):
   a real bug, but out of scope for this group — no finding-#1 scenario depends on
   it. Not planned here.

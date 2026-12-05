@@ -6,6 +6,7 @@ Index of plans in `plans/`. A completed plan is removed when it lands, so an abs
 |------|-------|----------|--------|------------|--------|
 | 069 | Make Person creation race-safe across concurrent queue consumers | P1 | S | 070 | DONE — implemented, all gates green (unit 2946 passed; live race passes; non-vacuousness confirmed) |
 | 070 | Stop silently dropping Neo4j writes — ISO datetimes and merge errors | P1 | M | — | DONE |
+| 071 | Make simulated Confluence page versions chronological | P2 | S | — | DONE — 0 inverted on acme-small (396) and acme-default (4141); 7 new tests; unit 2953 passed |
 | 068 | Rebuild the simulation as a first-class ActivitySignal producer | P2 | XL | 069, 070 | Steps 1–3, 4a, 4c DONE (packaging, docs, README; Step 3 DLQ 0 on the sim stack). Step 4b DEFERRED — full acme-default run is ~15 h at the measured ~11–12 signals/s |
 
 ## Dependency notes

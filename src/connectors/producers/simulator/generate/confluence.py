@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta, timezone
 
 from common.activity_signal.models import (
     ActivitySignal,
@@ -248,12 +248,18 @@ def _page_relationships(
     return relationships
 
 
+def _window_limit(context: GenerationContext) -> datetime:
+    return datetime.combine(
+        context.org.window_end, time(23, 59, 59), tzinfo=timezone.utc
+    )
+
+
 def _update_time(
-    rng: random.Random, context: GenerationContext, created: datetime, version: int
+    rng: random.Random, context: GenerationContext, previous: datetime
 ) -> datetime:
-    candidate = created + timedelta(days=rng.randint(2, 45) * version)
-    limit = structural_time(context.org.window_end)
-    return min(candidate, limit)
+    candidate = previous + timedelta(days=rng.randint(2, 45))
+    limit = _window_limit(context)
+    return max(previous, min(candidate, limit))
 
 
 def _page_signals(
@@ -264,12 +270,11 @@ def _page_signals(
     signals: list[ActivitySignal] = []
     for definition in definitions:
         rng = context.rng("page-signal", definition.page_id)
+        current = definition.created
         for version in range(1, definition.versions + 1):
-            event_time = (
-                definition.created
-                if version == 1
-                else _update_time(rng, context, definition.created, version)
-            )
+            if version > 1:
+                current = _update_time(rng, context, current)
+            event_time = current
             relationships = _page_relationships(
                 rng,
                 context,
@@ -307,12 +312,11 @@ def _blog_signals(
     signals: list[ActivitySignal] = []
     for definition in definitions:
         rng = context.rng("blog-signal", definition.blog_id)
+        current = definition.created
         for version in range(1, definition.versions + 1):
-            event_time = (
-                definition.created
-                if version == 1
-                else _update_time(rng, context, definition.created, version)
-            )
+            if version > 1:
+                current = _update_time(rng, context, current)
+            event_time = current
             relationships = _page_relationships(
                 rng,
                 context,

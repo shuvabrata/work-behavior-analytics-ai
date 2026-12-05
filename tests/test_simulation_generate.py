@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import hashlib
+import random
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
 
 import pytest
 
 from common.activity_signal.models import SUPPORTED_ENTITY_TYPES, ActivitySignal
 from connectors.producers.simulator.generate import generate_corpus
+from connectors.producers.simulator.generate.confluence import (
+    _update_time,
+    _window_limit,
+)
+from connectors.producers.simulator.generate.context import (
+    GenerationContext,
+    build_context,
+)
 from connectors.producers.simulator.inspect import predicted_histogram
+from connectors.producers.simulator.narratives.engine import NarrativeEngine
 from connectors.producers.simulator.org.builder import BuildOptions, build_org
 from connectors.producers.simulator.org.model import Org
 from connectors.producers.simulator.scenario.loader import load_scenario
@@ -153,3 +163,88 @@ def test_predicted_histogram_matches_dumped_corpus() -> None:
                 assert abs(observed - value) <= max(5, value * 0.10)
             else:
                 assert observed == value
+
+
+def _versions_by_entity(
+    corpus: list[ActivitySignal], entity_type: str
+) -> dict[tuple[str, str, str], list[ActivitySignal]]:
+    grouped: dict[tuple[str, str, str], list[ActivitySignal]] = defaultdict(list)
+    for signal in corpus:
+        if signal.entity_type == entity_type:
+            grouped[(signal.source, signal.entity_type, signal.id)].append(signal)
+    return grouped
+
+
+def _multi_version(
+    corpus: list[ActivitySignal], entity_type: str
+) -> dict[tuple[str, str, str], list[ActivitySignal]]:
+    grouped = _versions_by_entity(corpus, entity_type)
+    return {key: value for key, value in grouped.items() if len(value) > 1}
+
+
+@pytest.mark.parametrize("entity_type", ["Page", "Blogpost"])
+def test_versions_are_chronological_per_entity(entity_type: str) -> None:
+    _, _, corpus = _small()
+    multi = _multi_version(corpus, entity_type)
+    assert multi, f"no multi-version {entity_type} entities in the corpus"
+    for key, signals in multi.items():
+        ordered = sorted(signals, key=lambda signal: signal.attributes.version)
+        times = [signal.event_time for signal in ordered]
+        assert times == sorted(times), f"{entity_type} {key} has inverted versions"
+
+
+@pytest.mark.parametrize("entity_type", ["Page", "Blogpost"])
+def test_version_one_is_the_earliest(entity_type: str) -> None:
+    _, _, corpus = _small()
+    multi = _multi_version(corpus, entity_type)
+    assert multi, f"no multi-version {entity_type} entities in the corpus"
+    for key, signals in multi.items():
+        first = next(
+            signal for signal in signals if signal.attributes.version == 1
+        )
+        assert first.event_time == min(signal.event_time for signal in signals), (
+            f"{entity_type} {key} version 1 is not the earliest"
+        )
+
+
+def _context() -> GenerationContext:
+    scenario, org, _ = _small()
+    engine = NarrativeEngine(
+        scenario=scenario,
+        window_start=org.window_start,
+    )
+    return build_context(scenario, org, engine, org.seed)
+
+
+def test_update_time_is_non_decreasing_past_the_window_end() -> None:
+    context = _context()
+    limit = _window_limit(context)
+    previous = limit + timedelta(minutes=1)
+    rng = random.Random(1)
+    result = _update_time(rng, context, previous)
+    assert result >= previous
+
+
+def test_update_time_within_the_window_stays_in_range() -> None:
+    context = _context()
+    limit = _window_limit(context)
+    previous = datetime.combine(
+        context.org.window_start, time(9, 0), tzinfo=timezone.utc
+    )
+    rng = random.Random(2)
+    result = _update_time(rng, context, previous)
+    assert result >= previous
+    assert result <= limit
+
+
+def test_update_time_sequence_is_non_decreasing() -> None:
+    context = _context()
+    previous = datetime.combine(
+        context.org.window_start, time(9, 0), tzinfo=timezone.utc
+    )
+    rng = random.Random(3)
+    for _ in range(20):
+        current = _update_time(rng, context, previous)
+        assert current >= previous
+        previous = current
+

@@ -14,12 +14,30 @@
 
 ## Status
 
+- **State**: DONE — implemented, all gates green, applied live
 - **Priority**: P3
 - **Effort**: S
 - **Risk**: LOW
 - **Depends on**: none
 - **Category**: bug (latent robustness)
 - **Planned at**: commit `304132ff`, 2026-12-05
+
+Implemented uncommitted on `feature/epoch_date_time_fix`:
+
+- `src/api/scripts/create_es_indexes.py` — `event_time` carries
+  `ignore_malformed: True` (matches the other 11 date fields);
+  `create_indexes()` docstring documents the in-place `PUT /<index>/_mapping`
+  for existing indices.
+- `tests/test_es_mapping_dates.py` — new; enumerates date-typed properties from
+  the mapping, so a future date field added without the flag fails CI.
+
+Verified: `mypy src/` 377 files clean; `pylint src --score=y` 10.00/10; the new
+tests pass (2); `flake8` on both changed files exits 0. Step 4 applied to all 19
+live indices and confirmed (see the Step 4 note).
+
+One plan defect, recorded so it is not repeated: the done-criteria listed a bare
+repo-wide `flake8` → exit 0, but this repo has 1209 pre-existing flake8 errors
+(identical on a clean tree). Scope that gate to changed files in future plans.
 
 ## Why this matters
 
@@ -181,6 +199,14 @@ When the cluster has security enabled (`ELASTIC_PASSWORD` set — see
 
 Do **not** run this yourself; note in your completion report that it is pending
 for the operator, listing the indices that need it.
+
+**Applied (operator, 2026-12-06).** Run against the live cluster after the code
+change landed, and confirmed per index — all 19 report
+`{'type': 'date', 'ignore_malformed': True}`. The cluster was unsecured, so no
+`-u` prefix was needed. The set applied is the cluster's actual index list, which
+is two larger than `MANAGED_INDEXES`: `github_branch_index` and
+`jira_team_index` exist live but are not managed, and carried the identical gap,
+so they were included.
 
 ## Test plan
 

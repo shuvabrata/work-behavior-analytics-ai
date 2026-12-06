@@ -191,7 +191,7 @@ def _format_event_time(event_time_str: str | None) -> html.Span | str:
     if not event_time_str:
         return ""
     try:
-        dt = datetime.fromisoformat(event_time_str.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(event_time_str)
         local_dt = to_app_timezone(dt)
         actual_time = local_dt.strftime(runtime_settings.get("UI_DATETIME_FORMAT"))
         duration_str = humanize_duration(local_dt)
@@ -232,7 +232,7 @@ def _build_attributes_table(attributes: dict[str, Any]) -> html.Table:
         formatted_date = None
         if isinstance(str_value, str) and ("T" in str_value or "Z" in str_value) and len(str_value) >= 19:
             try:
-                dt = datetime.fromisoformat(str_value.replace("Z", "+00:00"))
+                dt = datetime.fromisoformat(str_value)
                 local_dt = to_app_timezone(dt)
                 actual_time = local_dt.strftime(runtime_settings.get("UI_DATETIME_FORMAT"))
                 duration_str = humanize_duration(local_dt)

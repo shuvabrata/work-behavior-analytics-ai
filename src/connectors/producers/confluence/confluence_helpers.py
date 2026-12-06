@@ -22,7 +22,7 @@ def _parse_last_modified(content: Dict[str, Any]) -> Optional[datetime]:
     if not when:
         return None
     try:
-        dt = datetime.fromisoformat(when.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(when)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt

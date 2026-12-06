@@ -13,6 +13,7 @@ import logging
 
 import pytest
 
+from connectors.producers.confluence.confluence_helpers import _parse_last_modified
 from connectors.producers.confluence.main import (
     _content_event_time,
     _space_event_time,
@@ -266,3 +267,17 @@ class TestBuildPersonSignalEventTime:
         s2 = build_person_signal({"publicName": "U2"}, "uid-2", _BASE_URL)
         assert s1 is not None and s2 is not None
         assert s1.event_time is None and s2.event_time is None
+
+
+# ---------------------------------------------------------------------------
+# _parse_last_modified — Z-suffixed version.when parsing
+# ---------------------------------------------------------------------------
+
+
+class TestParseLastModified:
+    def test_z_suffix_returns_utc_aware_datetime(self):
+        content = {"version": {"when": "2024-05-10T14:30:00Z"}}
+        assert _parse_last_modified(content) == datetime(2024, 5, 10, 14, 30, 0, tzinfo=_UTC)
+
+    def test_missing_version_when_returns_none(self):
+        assert _parse_last_modified({"id": "page-001"}) is None

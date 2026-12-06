@@ -15,6 +15,8 @@ Verifies that:
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 from pydantic import ValidationError
 
@@ -28,6 +30,7 @@ from common.activity_signal.models import (
     PullRequestAttributes,
     SprintAttributes,
 )
+from common.activity_signal.timestamps import parse_source_timestamp
 
 
 # ---------------------------------------------------------------------------
@@ -380,3 +383,24 @@ def test_supported_relationship_types_retains_legacy_types() -> None:
     required = {"ASSIGNED_TO", "CREATED_BY", "PART_OF", "MEMBER_OF"}
     missing = required - SUPPORTED_RELATIONSHIP_TYPES
     assert not missing, f"Missing legacy types: {missing}"
+
+
+# ---------------------------------------------------------------------------
+# parse_source_timestamp — Z-suffixed ISO parsing
+# ---------------------------------------------------------------------------
+
+
+class TestParseSourceTimestampZ:
+    @pytest.mark.unit
+    def test_z_suffix_returns_utc_aware_datetime(self) -> None:
+        assert parse_source_timestamp("2024-03-15T10:30:00Z") == datetime(
+            2024, 3, 15, 10, 30, tzinfo=timezone.utc
+        )
+
+    @pytest.mark.unit
+    def test_blank_input_returns_none(self) -> None:
+        assert parse_source_timestamp("") is None
+
+    @pytest.mark.unit
+    def test_absent_input_returns_none(self) -> None:
+        assert parse_source_timestamp(None) is None

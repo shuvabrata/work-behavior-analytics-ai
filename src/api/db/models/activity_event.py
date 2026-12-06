@@ -29,6 +29,7 @@ class ActivityEvent(Base):
             "event_time",
             "content_hash",
             name="uq_activity_events_dedup",
+            postgresql_nulls_not_distinct=True,
         ),
         # Lookup index — DESC ordering is injected manually in the Alembic migration
         # via op.execute() because SQLAlchemy autogenerate does not emit DESC indexes.
@@ -42,7 +43,7 @@ class ActivityEvent(Base):
     source: Mapped[str] = mapped_column(String(32), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(32), nullable=False)
     entity_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    event_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    event_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ingestion_time: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

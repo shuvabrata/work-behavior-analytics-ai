@@ -93,8 +93,7 @@ def _timestamp_ordinal(timestamp: str | None) -> float:
     if not timestamp:
         return 0.0
     try:
-        normalized = timestamp.replace("Z", "+00:00")
-        parsed = datetime.fromisoformat(normalized)
+        parsed = datetime.fromisoformat(timestamp)
     except (TypeError, ValueError):
         return 0.0
     if parsed.tzinfo is None:

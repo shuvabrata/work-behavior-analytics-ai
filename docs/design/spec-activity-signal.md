@@ -36,7 +36,7 @@ This spec is derived directly from those models — the code is authoritative.
 | `id` | `str` | ✓ | Unique identifier for the entity within its entity type. Forms the canonical identity tuple (source, entity_type, id). |
 | `source_config` | `str` | ✓ | Base URL / identifier of the source system instance. |
 | `connector_url` | `str` | ✓ | URL of the connector that produced this signal. |
-| `event_time` | `datetime` | ✓ | Timestamp of the event in the source system (updated_at / created_at). |
+| `event_time` | `Optional[datetime]` |  | Timestamp of the event in the source system (updated_at / created_at). None means the source supplied no usable timestamp. |
 | `ingestion_time` | `Optional[datetime]` |  | Timestamp set by the consumer when the message is received. Must be None when emitted by a producer. |
 | `version` | `str` |  | Schema version string. |
 | `attributes` | `ProjectAttributes | InitiativeAttributes | EpicAttributes | SprintAttributes | IssueAttributes | RepositoryAttributes | CommitAttributes | PullRequestAttributes | PersonAttributes | TeamAttributes | FileAttributes | SpaceAttributes | PageAttributes | BlogpostAttributes` | ✓ | Entity-specific attributes.  Discriminated by entity_type. |
@@ -158,7 +158,7 @@ The `entity_type` discriminator field is internal and excluded from these tables
 | `summary` | `str` | ✓ |  |
 | `priority` | `str` | ✓ |  |
 | `status` | `str` | ✓ |  |
-| `created_at` | `str` | ✓ |  |
+| `created_at` | `Optional[str]` |  |  |
 | `project_id` | `Optional[str]` |  |  |
 | `updated_at` | `Optional[str]` |  |  |
 | `duedate` | `Optional[str]` |  |  |
@@ -177,7 +177,7 @@ The `entity_type` discriminator field is internal and excluded from these tables
 | `summary` | `str` | ✓ |  |
 | `priority` | `str` | ✓ |  |
 | `status` | `str` | ✓ |  |
-| `created_at` | `str` | ✓ |  |
+| `created_at` | `Optional[str]` |  |  |
 | `updated_at` | `Optional[str]` |  |  |
 | `start_date` | `Optional[str]` |  |  |
 | `due_date` | `Optional[str]` |  |  |
@@ -210,7 +210,7 @@ The `entity_type` discriminator field is internal and excluded from these tables
 | `priority` | `str` | ✓ |  |
 | `status` | `str` | ✓ |  |
 | `type` | `str` | ✓ |  |
-| `created_at` | `str` | ✓ |  |
+| `created_at` | `Optional[str]` |  |  |
 | `updated_at` | `Optional[str]` |  |  |
 | `story_points` | `Optional[float]` |  |  |
 | `assignee` | `Optional[str]` |  |  |
@@ -244,7 +244,7 @@ The `entity_type` discriminator field is internal and excluded from these tables
 | `sha` | `str` | ✓ |  |
 | `message` | `str` | ✓ |  |
 | `author` | `str` | ✓ |  |
-| `created_at` | `str` | ✓ |  |
+| `created_at` | `Optional[str]` |  |  |
 | `additions` | `Optional[int]` |  |  |
 | `deletions` | `Optional[int]` |  |  |
 | `files_changed` | `Optional[int]` |  |  |
@@ -261,7 +261,7 @@ The `entity_type` discriminator field is internal and excluded from these tables
 | `pull_request_number` | `int` | ✓ |  |
 | `title` | `str` | ✓ |  |
 | `state` | `str` | ✓ |  |
-| `created_at` | `str` | ✓ |  |
+| `created_at` | `Optional[str]` |  |  |
 | `user` | `str` | ✓ |  |
 | `updated_at` | `Optional[str]` |  |  |
 | `merged_at` | `Optional[str]` |  |  |

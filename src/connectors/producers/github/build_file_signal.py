@@ -9,7 +9,7 @@ is the form expected by the query catalog.
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, Optional
 
 from common.logger import logger
@@ -20,30 +20,27 @@ from common.activity_signal.models import (
     Relationship,
     RelationshipTarget,
 )
+from common.activity_signal.timestamps import resolve_expected_timestamp
 from connectors.producers.github.constants import (
     _SOURCE,
     _VERSION,
-    _EPOCH,
     _connector_url,
 )
 
 
-def _file_event_time(commit_data: Dict[str, Any]) -> datetime:
+def _file_event_time(commit_data: Dict[str, Any]) -> Optional[datetime]:
     """Parse the commit date from *commit_data* into a UTC datetime.
 
     A File inherits its ``event_time`` from the commit that modified it.
-    Falls back to the epoch sentinel with a warning if the field is absent.
+    Returns ``None`` when the field is absent; the commit date is expected to
+    always be present, so its absence logs at ERROR.
     """
-    raw = commit_data.get("created_at") or ""
-    if raw:
-        try:
-            ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-            return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-        except (ValueError, TypeError):
-            pass
     sha = commit_data.get("sha", "unknown")
-    logger.warning(f"File in commit {sha[:8]!r} has no commit date — using epoch sentinel.")
-    return _EPOCH
+    return resolve_expected_timestamp(
+        commit_data.get("created_at"),
+        entity_label=f"File in commit {sha[:8]!r}",
+        field="created_at",
+    )
 
 
 def build_file_signal(

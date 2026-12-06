@@ -32,8 +32,10 @@ from .model import (
 )
 
 # Cursor format: base64("event_time_iso|row_id").  The pipe separator is safe
-# because ISO 8601 timestamps never contain it.
+# because ISO 8601 timestamps never contain it.  A NULL event_time is encoded
+# with the token ``~``, which likewise never appears in an ISO timestamp.
 _CURSOR_SEPARATOR = "|"
+_NULL_TIME_TOKEN = "~"
 
 
 class InvalidWbaIdError(ValueError):
@@ -74,24 +76,29 @@ def parse_wba_id(wba_id: str) -> tuple[str, str, str]:
 # ---------------------------------------------------------------------------
 
 
-def _encode_cursor(event_time: datetime, row_id: int) -> str:
+def _encode_cursor(event_time: datetime | None, row_id: int) -> str:
     """Encode a keyset position into an opaque base64 cursor string.
 
-    Naive datetimes are treated as UTC.  The output is URL-safe base64 with
-    padding stripped (``=`` chars are not valid in query params).
+    ``None`` time is encoded as the null token.  Naive datetimes are treated
+    as UTC.  The output is URL-safe base64 with padding stripped (``=`` chars
+    are not valid in query params).
     """
-    if event_time.tzinfo is None:
-        event_time = event_time.replace(tzinfo=timezone.utc)
-    utc_time = event_time.astimezone(timezone.utc)
-    payload = f"{utc_time.isoformat()}{_CURSOR_SEPARATOR}{row_id}"
+    if event_time is None:
+        time_part = _NULL_TIME_TOKEN
+    else:
+        if event_time.tzinfo is None:
+            event_time = event_time.replace(tzinfo=timezone.utc)
+        time_part = event_time.astimezone(timezone.utc).isoformat()
+    payload = f"{time_part}{_CURSOR_SEPARATOR}{row_id}"
     encoded = base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii")
     return encoded.rstrip("=")
 
 
-def _decode_cursor(cursor: str) -> tuple[datetime, int]:
+def _decode_cursor(cursor: str) -> tuple[datetime | None, int]:
     """Decode an opaque cursor back into ``(event_time, row_id)``.
 
-    Re-adds the ``=`` padding stripped at encode time before decoding.
+    Re-adds the ``=`` padding stripped at encode time before decoding.  The
+    null token maps back to a ``None`` time.
 
     Raises:
         InvalidCursorError: if the cursor is not valid base64 or does not
@@ -111,7 +118,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, int]:
 
     time_str, id_str = parts
     try:
-        event_time = datetime.fromisoformat(time_str)
+        event_time = None if time_str == _NULL_TIME_TOKEN else datetime.fromisoformat(time_str)
         row_id = int(id_str)
     except (ValueError, TypeError) as exc:
         raise InvalidCursorError(f"Malformed cursor: {cursor!r}") from exc
@@ -136,7 +143,7 @@ def validate_cursor(cursor: str) -> None:
 def _build_event(
     *,
     signal_id: str,
-    event_time: datetime,
+    event_time: datetime | None,
     relationship_type: str,
     summary: str | None,
     entity_type: str,

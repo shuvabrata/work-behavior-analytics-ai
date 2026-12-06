@@ -604,7 +604,7 @@ def _format_event_time(raw: Any) -> str:
     if not isinstance(raw, str) or not raw:
         return ""
     try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(raw)
     except ValueError:
         return ""
     return to_app_timezone(parsed).strftime(_EVENT_TIME_FORMAT)
@@ -615,7 +615,7 @@ def _format_full_datetime(raw: Any) -> str:
     if not isinstance(raw, str) or not raw:
         return ""
     try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(raw)
     except ValueError:
         return ""
     return to_app_timezone(parsed).strftime(runtime_settings.get("UI_DATETIME_FORMAT"))

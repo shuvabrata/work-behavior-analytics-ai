@@ -51,7 +51,9 @@ class TimelineEvent(BaseModel):
     """A single event rendered inside a timeline lane."""
 
     signal_id: str = Field(..., description="UUID of the originating ActivitySignal.")
-    event_time: datetime = Field(..., description="When the event happened in the source system.")
+    event_time: datetime | None = Field(
+        default=None, description="When the event happened in the source system."
+    )
     relationship_type: str = Field(
         ...,
         description=(

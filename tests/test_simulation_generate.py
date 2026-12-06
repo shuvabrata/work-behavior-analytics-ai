@@ -248,3 +248,49 @@ def test_update_time_sequence_is_non_decreasing() -> None:
         assert current >= previous
         previous = current
 
+
+def _github_person_targets(
+    corpus: list[ActivitySignal],
+) -> list[tuple[str, str | None]]:
+    targets: list[tuple[str, str | None]] = []
+    for signal in corpus:
+        if signal.source != "github":
+            continue
+        for relationship in signal.relationships:
+            target = relationship.target
+            if target.source == "github" and target.entity_type == "Person":
+                assert target.id is not None
+                targets.append((target.id, target.email))
+    return targets
+
+
+def _github_person_emails(corpus: list[ActivitySignal]) -> dict[str, str | None]:
+    emails: dict[str, str | None] = {}
+    for signal in corpus:
+        if signal.source == "github" and signal.entity_type == "Person":
+            emails[signal.id] = signal.attributes.model_dump().get("email")
+    return emails
+
+
+def test_github_person_targets_all_carry_an_email() -> None:
+    _, _, corpus = _small()
+    targets = _github_person_targets(corpus)
+    assert targets, "no GitHub Person relationship targets in the corpus"
+    missing = [target_id for target_id, email in targets if email is None]
+    assert missing == [], f"GitHub Person targets without email: {missing[:5]}"
+
+
+def test_github_person_target_emails_match_entity_signals() -> None:
+    _, _, corpus = _small()
+    emails = _github_person_emails(corpus)
+    assert emails, "no GitHub Person entity signals in the corpus"
+    targets = _github_person_targets(corpus)
+    assert targets, "no GitHub Person relationship targets in the corpus"
+    mismatches = [
+        (target_id, email, emails.get(target_id))
+        for target_id, email in targets
+        if email != emails.get(target_id)
+    ]
+    assert mismatches == [], f"target/entity email mismatches: {mismatches[:5]}"
+
+

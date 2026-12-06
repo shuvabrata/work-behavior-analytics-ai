@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any, Dict, List, Optional, Awaitable, Callable, cast
-from datetime import datetime, timezone
+from datetime import timezone
 
 
 from common.activity_signal.models import ActivitySignal
@@ -256,11 +256,11 @@ async def process_single_pr(pr: Any,
                     dt = dt.replace(tzinfo=timezone.utc)
                 ts = dt.isoformat()
             else:
-                logger.warning(
-                    f"Comment {getattr(comment, 'id', 'unknown')} does not have a created_at timestamp. Using current "
-                    f"timestamp."
+                logger.error(
+                    f"Comment {getattr(comment, 'id', 'unknown')} does not have a created_at timestamp. Storing no "
+                    f"timestamp rather than fabricating one."
                 )
-                ts = datetime.now(timezone.utc).isoformat()
+                ts = None
             comments_list.append({"login": login, "timestamp": ts})
 
     # Pass 2: fetch user data concurrently, reusing _sem.

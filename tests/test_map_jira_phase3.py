@@ -188,10 +188,10 @@ class TestMapEpic:
         result = map_epic(data)
         assert result["due_date"] == "2024-12-31"
 
-    def test_due_date_empty_when_absent(self):
+    def test_due_date_none_when_absent(self):
         data = _make_issue("30001", "EPIC-1", "Epic")
         result = map_epic(data)
-        assert result["due_date"] == ""
+        assert result["due_date"] is None
 
     def test_parent_jira_id_extracted(self):
         data = _make_issue(
@@ -225,6 +225,21 @@ class TestMapEpic:
         data = _make_issue("30001", "EPIC-1", "Epic")
         result = map_epic(data)
         assert result["team_value"] is None
+
+    def test_created_at_none_when_absent(self):
+        data = _make_issue("30001", "EPIC-1", "Epic", created=None, updated=None)
+        result = map_epic(data)
+        assert result["created_at"] is None
+        assert result["updated_at"] is None
+
+    def test_dates_none_when_absent_sprint(self):
+        result = map_sprint({"id": 1, "name": "S1", "state": "active"})
+        assert result["start_date"] is None
+        assert result["end_date"] is None
+        assert result["complete_date"] is None
+        assert result["start_date_iso"] is None
+        assert result["end_date_iso"] is None
+        assert result["complete_date_iso"] is None
 
     def test_custom_team_field(self, monkeypatch):
         monkeypatch.setenv("JIRA_EPIC_TEAM_FIELD", "squad")

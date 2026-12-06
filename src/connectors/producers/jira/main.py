@@ -44,6 +44,10 @@ from common.activity_signal.models import (
     RelationshipTarget,
     SprintAttributes,
 )
+from common.activity_signal.timestamps import (
+    parse_source_timestamp,
+    resolve_expected_timestamp,
+)
 from common.messaging.rabbitmq import RabbitMQPublisher
 from common.logger import logger
 from connectors.producers.jira.jira_config import (
@@ -108,36 +112,33 @@ def _connector_url() -> str:
     return f"{api_server.rstrip('/')}/connectors/jira"
 
 
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
-
-
-def _event_time_from(updated_at: str, created_at: str, entity_label: str = "") -> datetime:
+def _event_time_from(updated_at: str, created_at: str, entity_label: str = "") -> Optional[datetime]:
     """Parse ``updated_at`` (or fall back to ``created_at``) into a UTC datetime.
 
-    Falls back to the epoch sentinel (1970-01-01T00:00:00Z) with a WARNING log
-    when both fields are absent or unparseable. Never returns ``datetime.now()``.
+    Returns ``None`` when both fields are absent or unparseable. ``updated_at``
+    is expected to always be present, so its absence logs at ERROR. Never
+    returns ``datetime.now()``.
     """
-    raw = updated_at or created_at
-    if raw:
-        try:
-            # Strip trailing Z or +00:00 variants handled by fromisoformat in Python 3.11+
-            ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-            return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-        except ValueError:
-            pass
-    logger.warning(
-        f"No valid event timestamp for {entity_label!r} — using epoch sentinel. "
-        f"(updated_at={updated_at!r}, created_at={created_at!r})"
+    for raw in (updated_at, created_at):
+        parsed = parse_source_timestamp(raw)
+        if parsed is not None:
+            return parsed
+    return resolve_expected_timestamp(
+        updated_at,
+        entity_label=entity_label,
+        field="updated_at",
     )
-    return _EPOCH
 
 
-def _sprint_event_time(sprint_data: Dict[str, Any]) -> datetime:
+def _sprint_event_time(sprint_data: Dict[str, Any]) -> Optional[datetime]:
     """Resolve ``event_time`` for a Sprint.
 
-    Priority: ``completeDate`` → ``startDate`` → ``endDate`` → epoch sentinel.
-    Prefers raw ISO strings (``*_date_iso``) over date-only strings for full
-    timestamp precision.
+    Priority: ``complete_date_iso`` → ``start_date_iso`` → ``end_date_iso`` →
+    ``complete_date`` → ``start_date`` → ``end_date``. Prefers raw ISO strings
+    (``*_date_iso``) over date-only strings for full timestamp precision.
+    Returns ``None`` when no date field is usable; ``complete_date_iso`` is the
+    field Jira always supplies on a completed sprint, so its absence logs at
+    ERROR.
     """
     for field in (
         "complete_date_iso",
@@ -147,18 +148,17 @@ def _sprint_event_time(sprint_data: Dict[str, Any]) -> datetime:
         "start_date",
         "end_date",
     ):
-        raw = sprint_data.get(field)
-        if raw:
-            try:
-                ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                logger.debug(f"Sprint timestamp: {ts} extracted from {field} for sprint {sprint_data.get('name')!r}")
-                return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-            except ValueError:
-                continue
-    logger.warning(
-        f"Sprint {sprint_data.get('name')!r} has no usable date field — using epoch sentinel."
+        parsed = parse_source_timestamp(sprint_data.get(field))
+        if parsed is not None:
+            logger.debug(
+                f"Sprint timestamp: {parsed} extracted from {field} for sprint {sprint_data.get('name')!r}"
+            )
+            return parsed
+    return resolve_expected_timestamp(
+        sprint_data.get("complete_date_iso"),
+        entity_label=f"Sprint {sprint_data.get('name')!r}",
+        field="complete_date_iso",
     )
-    return _EPOCH
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +185,7 @@ def build_project_signal(
             id=project_data["project_key"],
             source_config=jira_base_url,
             connector_url=_connector_url(),
-            event_time=_EPOCH,  # Project is a structural anchor; no timestamp from Jira API
+            event_time=None,  # Project is a structural anchor; no timestamp from Jira API
             version=_VERSION,
             attributes=attrs,
         )
@@ -219,7 +219,7 @@ def build_person_signal(
             id=account_id,
             source_config=jira_base_url,
             connector_url=_connector_url(),
-            event_time=_EPOCH,  # Jira user API provides no creation/modification timestamp
+            event_time=None,  # Jira user API provides no creation/modification timestamp
             version=_VERSION,
             attributes=attrs,
         )
@@ -256,9 +256,9 @@ def build_initiative_signal(
             summary=_truncate(initiative_data.get("summary", "")),
             priority=initiative_data.get("priority", "None"),
             status=initiative_data.get("status", "Unknown"),
-            created_at=initiative_data.get("created_at", ""),
+            created_at=initiative_data.get("created_at") or None,
             project_id=project_id,
-            updated_at=initiative_data.get("updated_at", ""),
+            updated_at=initiative_data.get("updated_at") or None,
             duedate=initiative_data.get("duedate"),
             labels=initiative_data.get("labels"),
             components=initiative_data.get("components"),
@@ -392,8 +392,8 @@ def build_epic_signal(
             summary=_truncate(epic_data.get("summary", "")),
             priority=epic_data.get("priority", "None"),
             status=epic_data.get("status", "Unknown"),
-            created_at=epic_data.get("created_at", ""),
-            updated_at=epic_data.get("updated_at", ""),
+            created_at=epic_data.get("created_at") or None,
+            updated_at=epic_data.get("updated_at") or None,
             start_date=epic_data.get("start_date"),
             due_date=epic_data.get("due_date"),
             url=epic_data.get("url"),
@@ -579,7 +579,7 @@ def build_issue_signal(
             priority=issue_data.get("priority", "None"),
             status=issue_data.get("status", "Unknown"),
             type=issue_data.get("type", "Unknown"),
-            created_at=issue_data.get("created_at", ""),
+            created_at=issue_data.get("created_at") or None,
             updated_at=issue_data.get("updated_at") or None,
             story_points=issue_data.get("story_points") or None,
             url=issue_data.get("url"),

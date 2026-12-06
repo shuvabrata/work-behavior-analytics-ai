@@ -1,10 +1,10 @@
 """Unit tests for Jira producer event_time logic.
 
 Covers:
-- ``_event_time_from``: preferred/fallback/epoch sentinel
-- ``_sprint_event_time``: full priority chain (ISO > date-only > epoch)
-- ``build_project_signal``: structural anchor → epoch
-- ``build_person_signal``: no Jira timestamp → epoch
+- ``_event_time_from``: preferred/fallback/None
+- ``_sprint_event_time``: full priority chain (ISO > date-only > None)
+- ``build_project_signal``: structural anchor → None
+- ``build_person_signal``: no Jira timestamp → None
 - ``map_sprint``: raw ISO fields added alongside date-only fields
 """
 
@@ -14,13 +14,14 @@ import logging
 import pytest
 
 from connectors.producers.jira.main import (
-    _EPOCH,
     _event_time_from,
     _sprint_event_time,
     build_project_signal,
     build_person_signal,
 )
 from connectors.producers.jira.map_jira import map_sprint
+
+pytestmark = pytest.mark.unit
 
 _UTC = timezone.utc
 _BASE_URL = "https://jira.example.com"
@@ -54,37 +55,45 @@ class TestEventTimeFrom:
         result = _event_time_from("", "2022-12-31T23:59:59Z")
         assert result.year == 2022
 
-    def test_returns_epoch_when_both_absent(self, caplog):
-        with caplog.at_level(logging.WARNING):
+    def test_returns_none_when_both_absent(self, caplog):
+        with caplog.at_level(logging.ERROR):
             result = _event_time_from("", "", entity_label="Issue/PROJ-123")
-        assert result == _EPOCH
+        assert result is None
         assert "PROJ-123" in caplog.text
-        assert "epoch sentinel" in caplog.text
+        assert "Expected timestamp missing" in caplog.text
 
-    def test_returns_epoch_when_both_none_string(self, caplog):
+    def test_logs_at_error_not_warning(self, caplog):
         with caplog.at_level(logging.WARNING):
+            _event_time_from("", "", entity_label="Issue/PROJ-123")
+        assert caplog.records
+        assert all(record.levelno == logging.ERROR for record in caplog.records)
+
+    def test_returns_none_when_both_none_string(self, caplog):
+        with caplog.at_level(logging.ERROR):
             result = _event_time_from("", "")
-        assert result == _EPOCH
+        assert result is None
 
     def test_never_returns_now(self):
-        """Fallback must be deterministic epoch, never wall-clock time."""
+        """Fallback must be None, never wall-clock time."""
         result = _event_time_from("", "")
-        assert result == _EPOCH
+        assert result is None
 
     def test_handles_z_suffix(self):
         result = _event_time_from("2025-01-01T12:00:00Z", "")
+        assert result is not None
         assert result.tzinfo is not None
         assert result == datetime(2025, 1, 1, 12, 0, 0, tzinfo=_UTC)
 
     def test_attaches_utc_when_offset_naive(self):
         # Some Jira instances return naive datetimes without offset
         result = _event_time_from("2024-05-10T09:00:00", "")
+        assert result is not None
         assert result.tzinfo == _UTC
 
     def test_entity_label_optional(self):
         """No entity_label should still work without error."""
         result = _event_time_from("", "")
-        assert result == _EPOCH
+        assert result is None
 
 
 # ---------------------------------------------------------------------------
@@ -148,20 +157,21 @@ class TestSprintEventTime:
         result = _sprint_event_time(sprint)
         assert result.hour == 15  # ISO precision preserved, not midnight
 
-    def test_returns_epoch_and_warns_when_all_absent(self, caplog):
+    def test_returns_none_and_logs_error_when_all_absent(self, caplog):
         sprint = self._sprint(name="Sprint X")
-        with caplog.at_level(logging.WARNING):
+        with caplog.at_level(logging.ERROR):
             result = _sprint_event_time(sprint)
-        assert result == _EPOCH
+        assert result is None
         assert "Sprint X" in caplog.text
+        assert "Expected timestamp missing" in caplog.text
 
     def test_never_returns_now(self):
         sprint = self._sprint()
-        assert _sprint_event_time(sprint) == _EPOCH
+        assert _sprint_event_time(sprint) is None
 
 
 # ---------------------------------------------------------------------------
-# build_project_signal — structural anchor uses epoch
+# build_project_signal — structural anchor has no timestamp
 # ---------------------------------------------------------------------------
 
 
@@ -178,21 +188,26 @@ class TestBuildProjectSignalEventTime:
         data.update(overrides)
         return data
 
-    def test_event_time_is_epoch(self):
+    def test_event_time_is_none(self):
         signal = build_project_signal(self._project_data(), _BASE_URL)
         assert signal is not None
-        assert signal.event_time == _EPOCH
+        assert signal.event_time is None
 
-    def test_epoch_is_stable_across_calls(self):
-        """Two calls must return the same epoch, not two different now() values."""
+    def test_does_not_log_error_for_dateless_project(self, caplog):
+        with caplog.at_level(logging.ERROR):
+            build_project_signal(self._project_data(), _BASE_URL)
+        assert "Expected timestamp missing" not in caplog.text
+
+    def test_none_is_stable_across_calls(self):
+        """Two calls must both be None, not two different now() values."""
         s1 = build_project_signal(self._project_data(), _BASE_URL)
         s2 = build_project_signal(self._project_data(project_key="OTHER"), _BASE_URL)
         assert s1 is not None and s2 is not None
-        assert s1.event_time == s2.event_time == _EPOCH
+        assert s1.event_time is None and s2.event_time is None
 
 
 # ---------------------------------------------------------------------------
-# build_person_signal (Jira) — no API timestamp → epoch
+# build_person_signal (Jira) — no API timestamp → None
 # ---------------------------------------------------------------------------
 
 
@@ -206,20 +221,25 @@ class TestBuildPersonSignalEventTime:
         data.update(overrides)
         return data
 
-    def test_event_time_is_epoch(self):
+    def test_event_time_is_none(self):
         # Jira build_person_signal signature: (user_data, jira_base_url)
         signal = build_person_signal(self._user_data(), _BASE_URL)
         assert signal is not None
-        assert signal.event_time == _EPOCH
+        assert signal.event_time is None
 
-    def test_epoch_regardless_of_user_content(self):
-        """Even a fully populated user should get epoch — no Jira timestamp available."""
+    def test_does_not_log_error_for_dateless_person(self, caplog):
+        with caplog.at_level(logging.ERROR):
+            build_person_signal(self._user_data(), _BASE_URL)
+        assert "Expected timestamp missing" not in caplog.text
+
+    def test_none_regardless_of_user_content(self):
+        """Even a fully populated user gets None — no Jira timestamp available."""
         signal = build_person_signal(
             self._user_data(display_name="Bob", email="bob@example.com"),
             _BASE_URL,
         )
         assert signal is not None
-        assert signal.event_time == _EPOCH
+        assert signal.event_time is None
 
 
 # ---------------------------------------------------------------------------
@@ -260,11 +280,11 @@ class TestMapSprintIsoFields:
         assert result["start_date"] == "2024-03-18"
         assert result["end_date"] == "2024-03-31"
 
-    def test_iso_fields_empty_string_when_date_absent(self):
+    def test_iso_fields_none_when_date_absent(self):
         result = map_sprint(self._raw_sprint(completeDate=None, startDate=None, endDate=None))
-        assert result["complete_date_iso"] == ""
-        assert result["start_date_iso"] == ""
-        assert result["end_date_iso"] == ""
+        assert result["complete_date_iso"] is None
+        assert result["start_date_iso"] is None
+        assert result["end_date_iso"] is None
 
     def test_sprint_event_time_uses_iso_precision(self):
         """End-to-end: map_sprint output → _sprint_event_time preserves sub-day precision."""

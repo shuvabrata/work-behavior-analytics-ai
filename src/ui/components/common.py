@@ -1000,7 +1000,7 @@ def render_properties_table(
 
         if is_date_like:
             try:
-                dt = datetime.fromisoformat(str_value.replace("Z", "+00:00"))
+                dt = datetime.fromisoformat(str_value)
                 local_dt = to_app_timezone(dt)
                 actual_time = local_dt.strftime(settings.UI_DATETIME_FORMAT)
                 duration_str = humanize_duration(local_dt)

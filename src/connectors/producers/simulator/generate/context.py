@@ -140,12 +140,16 @@ def make_relationship(
     target_id: str,
     direction: Literal["OUT", "IN"] | None = None,
     properties: dict[str, Any] | None = None,
+    target_email: str | None = None,
 ) -> Relationship:
     return Relationship(
         type=relation_type,
         direction=direction,
         target=RelationshipTarget(
-            source=target_source, entity_type=target_entity_type, id=target_id
+            source=target_source,
+            entity_type=target_entity_type,
+            id=target_id,
+            email=target_email,
         ),
         properties=properties,
     )

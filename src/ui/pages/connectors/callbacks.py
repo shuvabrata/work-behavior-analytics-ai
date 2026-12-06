@@ -523,9 +523,7 @@ def render_items_list(store: Dict[str, Any] | None) -> List[Any]:
         if updated_at:
             try:
                 if isinstance(updated_at, str):
-                    # Replace 'Z' with '+00:00' for compatible ISO parsing in Python 3.10 and older
-                    dt_str = updated_at.replace("Z", "+00:00")
-                    dt = datetime.fromisoformat(dt_str)
+                    dt = datetime.fromisoformat(updated_at)
                 else:
                     dt = updated_at
                 

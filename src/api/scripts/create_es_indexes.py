@@ -70,7 +70,7 @@ _SHARED_MAPPINGS: dict[str, Any] = {
         "source":        {"type": "keyword"},
         "entity_type":   {"type": "keyword"},
         "source_config": {"type": "keyword"},
-        "event_time":    {"type": "date"},
+        "event_time":    {"type": "date", "ignore_malformed": True},
 
         # --- Relationship identifiers ---
         "relationship_ids": {"type": "keyword"},

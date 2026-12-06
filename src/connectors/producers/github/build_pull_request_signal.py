@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from common.logger import logger
@@ -11,40 +11,45 @@ from common.activity_signal.models import (
     Relationship,
     RelationshipTarget,
 )
+from common.activity_signal.timestamps import (
+    parse_source_timestamp,
+    resolve_expected_timestamp,
+)
 
 from connectors.producers.github.constants import (
     _SOURCE,
     _VERSION,
-    _EPOCH,
     _connector_url,
     _truncate,
 )
 
 
-def _pr_event_time(pr_data: Dict[str, Any]) -> datetime:
+def _pr_event_time(pr_data: Dict[str, Any]) -> Optional[datetime]:
     """Resolve PR event_time using state-specific timestamps.
 
-    merged_at (if merged) → closed_at (if closed) → updated_at → epoch + warning.
+    merged_at (when merged) → closed_at (when closed) → updated_at.
+    ``merged_at`` and ``closed_at`` are optional by state; only ``updated_at``
+    is expected to always be present, so it is the field classified as a bug.
     """
     state = pr_data.get("state", "")
     candidates = []
     if state == "merged":
-        candidates.append(pr_data.get("merged_at") or "")
+        candidates.append(pr_data.get("merged_at"))
     elif state == "closed":
-        candidates.append(pr_data.get("closed_at") or "")
-    candidates.append(pr_data.get("updated_at") or "")
+        candidates.append(pr_data.get("closed_at"))
+    candidates.append(pr_data.get("updated_at"))
 
     for raw in candidates:
-        if raw:
-            try:
-                ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-            except (ValueError, TypeError):
-                continue
+        parsed = parse_source_timestamp(raw)
+        if parsed is not None:
+            return parsed
 
     pr_id = pr_data.get("number", "unknown")
-    logger.warning(f"PR #{pr_id} has no usable timestamp (state={state!r}) — using epoch sentinel.")
-    return _EPOCH
+    return resolve_expected_timestamp(
+        pr_data.get("updated_at"),
+        entity_label=f"PullRequest #{pr_id} (state={state!r})",
+        field="updated_at",
+    )
 
 
 def build_pull_request_signal(
@@ -71,7 +76,7 @@ def build_pull_request_signal(
             pull_request_number=pull_request_number,
             title=_truncate(pr_data.get("title", "")),
             state=pr_data.get("state", ""),
-            created_at=pr_data.get("created_at", ""),
+            created_at=pr_data.get("created_at") or None,
             updated_at=pr_data.get("updated_at"),
             merged_at=pr_data.get("merged_at"),
             closed_at=pr_data.get("closed_at"),
@@ -161,6 +166,10 @@ def build_pull_request_signal(
             )
 
         for comment in (comments_data or []):
+            comment_ts = comment["timestamp"]
+            comment_props: Dict[str, Any] = (
+                {"timestamp": comment_ts} if comment_ts else {}
+            )
             rels.append(
                 Relationship(
                     type="COMMENTED_ON",
@@ -170,9 +179,7 @@ def build_pull_request_signal(
                         entity_type="Person",
                         id=comment["login"],
                     ),
-                    properties={
-                        "timestamp": comment["timestamp"],
-                    },
+                    properties=comment_props,
                 )
             )
 

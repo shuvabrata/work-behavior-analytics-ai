@@ -35,6 +35,7 @@ does not start it; run it explicitly with `docker compose run --rm simulation â€
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.sim.yml run --rm simulation inspect --scenario acme-default
 docker compose -f docker-compose.yml -f docker-compose.sim.yml run --rm simulation generate --scenario acme-default
+docker compose -f docker-compose.yml -f docker-compose.sim.yml run -d --name sim-acme simulation generate --scenario acme-default
 docker compose -f docker-compose.yml -f docker-compose.sim.yml run --rm simulation dump --scenario acme-default --out /tmp/sim.jsonl
 ```
 

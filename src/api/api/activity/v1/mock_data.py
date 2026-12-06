@@ -64,6 +64,7 @@ MOCK_SCENARIOS: tuple[str, ...] = (
 )
 
 _CURSOR_SEPARATOR = "|"
+_NULL_TIME_TOKEN = "~"
 _NAMESPACE = uuid.UUID("6f6e6d6f-636b-4d61-7461-000000000001")
 # "All time" (no ``from``): synthesise a deep history so pagination is exercisable.
 _ALL_TIME_RANGE_DAYS = 365.0
@@ -137,11 +138,15 @@ def _stable_int(value: str) -> int:
     return zlib.crc32(value.encode("utf-8"))
 
 
-def _encode_cursor(event_time: datetime, row_id: int) -> str:
+def _encode_cursor(event_time: datetime | None, row_id: int) -> str:
     """Encode ``(event_time, row_id)`` in the same format as the real service."""
-    if event_time.tzinfo is None:
-        event_time = event_time.replace(tzinfo=timezone.utc)
-    payload = f"{event_time.astimezone(timezone.utc).isoformat()}{_CURSOR_SEPARATOR}{row_id}"
+    if event_time is None:
+        time_part = _NULL_TIME_TOKEN
+    else:
+        if event_time.tzinfo is None:
+            event_time = event_time.replace(tzinfo=timezone.utc)
+        time_part = event_time.astimezone(timezone.utc).isoformat()
+    payload = f"{time_part}{_CURSOR_SEPARATOR}{row_id}"
     return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
 
 
@@ -368,7 +373,11 @@ def _materialize(  # pylint: disable=too-many-arguments,too-many-locals
             )
         )
     # Newest first; ties keep insertion order (stable).
-    events.sort(key=lambda event: event.event_time, reverse=True)
+    events.sort(
+        key=lambda event: event.event_time
+        or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
     return events
 
 

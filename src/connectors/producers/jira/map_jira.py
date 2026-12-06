@@ -141,10 +141,10 @@ def _epic_due_date_field() -> str:
     return os.getenv("JIRA_EPIC_DUE_DATE_FIELD", "duedate")
 
 
-def _date(value: Optional[str]) -> str:
-    """Extract the ``YYYY-MM-DD`` portion from an ISO datetime string or return
-    an empty string when the value is absent."""
-    return value[:10] if value else ""
+def _date(value: Optional[str]) -> Optional[str]:
+    """Extract the ``YYYY-MM-DD`` portion from an ISO datetime string, or ``None``
+    when the value is absent."""
+    return value[:10] if value else None
 
 
 def _team_from_field(field_value: Any) -> Optional[str]:
@@ -297,8 +297,8 @@ def map_initiative(
         "summary": fields.get("summary", ""),
         "priority": priority_obj.get("name", "None"),
         "status": status_obj.get("name", "Unknown"),
-        "created_at": fields.get("created", ""),
-        "updated_at": fields.get("updated", ""),
+        "created_at": fields.get("created"),
+        "updated_at": fields.get("updated"),
         "duedate": fields.get("duedate"),
         "labels": fields.get("labels") or None,
         "components": [c.get("name", "") for c in components_obj if c.get("name")] or None,
@@ -337,8 +337,8 @@ def map_epic(
 
     priority_obj = fields.get("priority") or {}
     status_obj = fields.get("status") or {}
-    created_at = fields.get("created", "")
-    updated_at = fields.get("updated", "")
+    created_at = fields.get("created")
+    updated_at = fields.get("updated")
 
     start_date_field = _epic_start_date_field()
     if start_date_field == "created":
@@ -362,7 +362,7 @@ def map_epic(
         "priority": priority_obj.get("name", "None"),
         "status": status_obj.get("name", "Unknown"),
         "start_date": start_date or created_at,
-        "due_date": due_date or "",
+        "due_date": due_date,
         "created_at": created_at,
         "updated_at": updated_at,
         "url": url,
@@ -406,9 +406,9 @@ def map_sprint(sprint_data: Dict[str, Any]) -> Dict[str, Any]:
         "complete_date": _date(sprint_data.get("completeDate")),
         # Raw ISO datetime strings for event_time resolution — full precision, not truncated.
         # Used by _sprint_event_time() in main.py; not exposed in SprintAttributes.
-        "start_date_iso": sprint_data.get("startDate") or "",
-        "end_date_iso": sprint_data.get("endDate") or "",
-        "complete_date_iso": sprint_data.get("completeDate") or "",
+        "start_date_iso": sprint_data.get("startDate"),
+        "end_date_iso": sprint_data.get("endDate"),
+        "complete_date_iso": sprint_data.get("completeDate"),
         "status": status,
         "url": None,  # Sprint browse URLs require board ID; left for future enrichment
     }
@@ -492,8 +492,8 @@ def map_issue(
         "priority": priority_obj.get("name", "None"),
         "status": status_obj.get("name", "Unknown"),
         "story_points": story_points,
-        "created_at": fields.get("created", ""),
-        "updated_at": fields.get("updated", ""),
+        "created_at": fields.get("created"),
+        "updated_at": fields.get("updated"),
         "url": url,
         # Relationship hints
         "epic_link_raw": fields.get(_epic_link_field_id()),

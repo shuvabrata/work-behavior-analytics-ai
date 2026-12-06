@@ -188,7 +188,11 @@ async def _process_single_issue(
                 dt = dt.replace(tzinfo=timezone.utc)
             ts = dt.isoformat()
         else:
-            ts = datetime.now(timezone.utc).isoformat()
+            logger.error(
+                f"Comment {getattr(comment, 'id', 'unknown')} has no created_at timestamp. "
+                f"Storing no timestamp rather than fabricating one."
+            )
+            ts = None
 
         comments_data.append({"login": login, "timestamp": ts})
 

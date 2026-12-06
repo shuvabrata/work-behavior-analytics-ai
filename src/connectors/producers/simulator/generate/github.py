@@ -52,6 +52,10 @@ def _choose_state(rng: random.Random) -> str:
     return "closed"
 
 
+def _person_email(person: Person) -> str:
+    return person.identity.personal_email or person.identity.email
+
+
 def _structural_signals(context: GenerationContext) -> list[ActivitySignal]:
     org = context.org
     base_time = structural_time(org.window_start)
@@ -93,7 +97,7 @@ def _structural_signals(context: GenerationContext) -> list[ActivitySignal]:
             )
         )
     for person in org.people:
-        email = person.identity.personal_email or person.identity.email
+        email = _person_email(person)
         person_relationships: list[Relationship] = []
         if person.team_id is not None:
             person_relationships.append(
@@ -214,6 +218,7 @@ def _commit_signals(
             make_relationship(
                 "CREATED_BY", "github", "Person", author.identity.github_login,
                 direction="OUT",
+                target_email=_person_email(author),
             ),
             make_relationship(
                 "PART_OF", "github", "Branch", f"{repo.full_name}::{branch}"
@@ -309,7 +314,8 @@ def _pr_signals(
         head_branch = f"feature/{ticket or f'pr-{number}'}"
         relationships: list[Relationship] = [
             make_relationship(
-                "CREATED_BY", "github", "Person", author.identity.github_login
+                "CREATED_BY", "github", "Person", author.identity.github_login,
+                target_email=_person_email(author),
             ),
             make_relationship(
                 "TARGETS", "github", "Branch", f"{repo.full_name}::main",
@@ -327,7 +333,8 @@ def _pr_signals(
             excluded.add(reviewer.person_id)
             relationships.append(
                 make_relationship(
-                    "REVIEWED_BY", "github", "Person", reviewer.identity.github_login
+                    "REVIEWED_BY", "github", "Person", reviewer.identity.github_login,
+                    target_email=_person_email(reviewer),
                 )
             )
         requested: list[Person] = []
@@ -343,6 +350,7 @@ def _pr_signals(
                     "github",
                     "Person",
                     reviewer.identity.github_login,
+                    target_email=_person_email(reviewer),
                 )
             )
         for _ in range(rng.randint(0, 2)):
@@ -358,13 +366,15 @@ def _pr_signals(
                     commenter.identity.github_login,
                     direction="IN",
                     properties={"timestamp": iso(event_time)},
+                    target_email=_person_email(commenter),
                 )
             )
         if state == "merged":
             merger = requested[0] if requested else author
             relationships.append(
                 make_relationship(
-                    "MERGED_BY", "github", "Person", merger.identity.github_login
+                    "MERGED_BY", "github", "Person", merger.identity.github_login,
+                    target_email=_person_email(merger),
                 )
             )
         repo_commits = commits_by_repo.get(repo.full_name, [])
@@ -450,10 +460,12 @@ def _github_issue_signals(
         )
         relationships: list[Relationship] = [
             make_relationship(
-                "ASSIGNED_TO", "github", "Person", assignee.identity.github_login
+                "ASSIGNED_TO", "github", "Person", assignee.identity.github_login,
+                target_email=_person_email(assignee),
             ),
             make_relationship(
-                "REPORTED_BY", "github", "Person", reporter.identity.github_login
+                "REPORTED_BY", "github", "Person", reporter.identity.github_login,
+                target_email=_person_email(reporter),
             ),
             make_relationship("PART_OF", "github", "Repository", repo.full_name),
         ]
@@ -462,7 +474,8 @@ def _github_issue_signals(
             if mention.person_id != reporter.person_id:
                 relationships.append(
                     make_relationship(
-                        "MENTIONS", "github", "Person", mention.identity.github_login
+                        "MENTIONS", "github", "Person", mention.identity.github_login,
+                        target_email=_person_email(mention),
                     )
                 )
         if rng.random() < 0.1 and len(identifiers) > 1:
@@ -490,6 +503,7 @@ def _github_issue_signals(
                     commenter.identity.github_login,
                     direction="IN",
                     properties={"timestamp": iso(event_time)},
+                    target_email=_person_email(commenter),
                 )
             )
         status = "closed" if rng.random() < 0.55 else "open"

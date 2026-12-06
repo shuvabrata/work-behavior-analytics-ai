@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from common.logger import logger
@@ -11,29 +11,23 @@ from common.activity_signal.models import (
     RelationshipTarget,
     TeamAttributes,
 )
+from common.activity_signal.timestamps import parse_source_timestamp
 
 from connectors.producers.github.constants import (
     _SOURCE,
     _VERSION,
-    _EPOCH,
     _connector_url,
 )
 
 
-def _team_event_time(team_data: Dict[str, Any]) -> datetime:
+def _team_event_time(team_data: Dict[str, Any]) -> Optional[datetime]:
     """Parse ``created_at`` from *team_data* into a UTC datetime.
 
-    Falls back to the epoch sentinel without a warning — teams without a
-    ``created_at`` are uncommon but possible.
+    The team list payload carries no timestamp, so a missing ``created_at`` is
+    expected, not a bug: this never fabricates a timestamp and returns ``None``
+    without logging.
     """
-    raw = team_data.get("created_at") or ""
-    if raw:
-        try:
-            ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-            return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-        except (ValueError, TypeError):
-            pass
-    return _EPOCH
+    return parse_source_timestamp(team_data.get("created_at"))
 
 
 def build_team_signal(

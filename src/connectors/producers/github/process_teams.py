@@ -44,13 +44,13 @@ async def process_teams(
             team_name = getattr(team, "name", team_slug)
             team_id = f"github_team_{team_slug}"
             permission = getattr(team, "permission", None)
-            team_created_at = ""
+            team_created_at = None
             raw_created = getattr(team, "created_at", None)
             if raw_created is not None:
                 try:
                     team_created_at = raw_created.isoformat()
                 except (AttributeError, TypeError, ValueError):
-                    pass  # stays "" — builder will fall back to epoch
+                    pass  # unparseable created_at — leave as None
             team_data_dict: Dict[str, Any] = {
                 "id": team_id,
                 "name": team_name,

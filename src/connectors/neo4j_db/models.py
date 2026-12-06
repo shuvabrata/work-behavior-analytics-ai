@@ -6,10 +6,12 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass, asdict, field
+from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 from neo4j import Session
 
 from connectors.neo4j_db.node_base import GraphNode
+from common.logger import logger
 
 
 def _has_value(props: Dict[str, Any], key: str) -> bool:
@@ -33,6 +35,34 @@ def _execute(session: Session, query: str, **params: Any) -> None:
     which logs and discards it — the caller then acks as if the write succeeded.
     """
     session.run(query, **params).consume()
+
+
+def _ordered_timestamp_bounds(values: list[Any]) -> tuple[Optional[str], Optional[str]]:
+    """Return the earliest and latest of *values* as ISO strings.
+
+    Compared as parsed instants: ISO-8601 text only sorts chronologically when
+    every value shares one UTC offset. Unparseable values are dropped with a
+    warning, because the result feeds Cypher's ``datetime($x)``, which raises on
+    text it cannot parse.
+    """
+    parsed_values: list[tuple[datetime, str]] = []
+    for value in values:
+        text = str(value).strip()
+        if not text:
+            continue
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            logger.warning(f"Dropping unparseable interaction timestamp {value!r}")
+            continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed_values.append((parsed, text))
+
+    if not parsed_values:
+        return None, None
+
+    return min(parsed_values)[1], max(parsed_values)[1]
 
 
 # ============================================================================
@@ -214,8 +244,8 @@ class JiraIssueBase(GraphNode):
     summary: str
     priority: str
     status: str
-    created_at: str              # ISO format string (YYYY-MM-DD)
-    updated_at: str              # ISO format string (YYYY-MM-DD)
+    created_at: Optional[str]              # ISO format string (YYYY-MM-DD)
+    updated_at: Optional[str] = None      # ISO format string (YYYY-MM-DD)
     # ISO format string (YYYY-MM-DD), can be None
     duedate: Optional[str] = None
     project_id: Optional[str] = None  # Project ID for PART_OF relationship
@@ -320,9 +350,9 @@ class Epic(GraphNode):
     summary: str
     priority: str
     status: str
-    start_date: str   # ISO format string (YYYY-MM-DD)
-    due_date: str     # ISO format string (YYYY-MM-DD)
-    created_at: str   # ISO format string (YYYY-MM-DD)
+    start_date: Optional[str]   # ISO format string (YYYY-MM-DD)
+    due_date: Optional[str]     # ISO format string (YYYY-MM-DD)
+    created_at: Optional[str] = None   # ISO format string (YYYY-MM-DD)
     updated_at: Optional[str] = None  # ISO format string (YYYY-MM-DD)
     url: Optional[str] = None
 
@@ -386,7 +416,7 @@ class Issue(GraphNode):
     priority: str
     status: str
     story_points: int
-    created_at: str   # ISO format datetime string
+    created_at: Optional[str] = None   # ISO format datetime string
     source: str = 'jira'  # Source system: 'jira' or 'github'
     updated_at: Optional[str] = None  # ISO format datetime string
     url: Optional[str] = None
@@ -430,8 +460,8 @@ class Sprint(GraphNode):
     id: str
     name: str
     goal: str
-    start_date: str   # ISO format string (YYYY-MM-DD)
-    end_date: str     # ISO format string (YYYY-MM-DD)
+    start_date: Optional[str]   # ISO format string (YYYY-MM-DD)
+    end_date: Optional[str]     # ISO format string (YYYY-MM-DD)
     status: str
     url: Optional[str] = None
 
@@ -491,7 +521,7 @@ class Repository(GraphNode):
     language: str
     is_private: bool
     topics: List[str]      # List of topic strings
-    created_at: str  # ISO format string (YYYY-MM-DD)
+    created_at: Optional[str] = None  # ISO format string (YYYY-MM-DD)
 
     def to_neo4j_properties(self) -> Dict[str, Any]:
         """Convert to Neo4j properties."""
@@ -558,7 +588,7 @@ class Commit(GraphNode):
     id: str
     sha: str
     message: str
-    created_at: str  # ISO format datetime string
+    created_at: Optional[str]  # ISO format datetime string
     additions: int
     deletions: int
     files_changed: int
@@ -696,8 +726,8 @@ class PullRequest(GraphNode):
     number: int
     title: str
     state: str  # "open", "merged", "closed"
-    created_at: str
-    updated_at: str
+    created_at: Optional[str]
+    updated_at: Optional[str]
     merged_at: Optional[str]  # Nullable - only for merged PRs
     closed_at: Optional[str]  # Nullable - for merged or closed PRs
     commits_count: int
@@ -779,7 +809,7 @@ class Page(GraphNode):
 
     id: str
     title: str
-    created_at: str
+    created_at: Optional[str] = None
     last_updated_at: Optional[str] = None
     url: Optional[str] = None
     version: Optional[int] = None
@@ -808,7 +838,7 @@ class Blogpost(GraphNode):
 
     id: str
     title: str
-    created_at: str
+    created_at: Optional[str] = None
     last_updated_at: Optional[str] = None
     url: Optional[str] = None
     version: Optional[int] = None
@@ -1901,8 +1931,7 @@ def replace_snapshot_interaction_relationships(
             if r.properties.get("timestamp") or r.properties.get("last_interaction_at")
         ]
         count = len(rels)
-        first_at = min(timestamps) if timestamps else None  # type: ignore[type-var]
-        last_at = max(timestamps) if timestamps else None  # type: ignore[type-var]
+        first_at, last_at = _ordered_timestamp_bounds(timestamps)
 
         set_clauses = ["r.count = $count"]
         params: Dict[str, Any] = {

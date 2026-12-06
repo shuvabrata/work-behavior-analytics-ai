@@ -200,8 +200,15 @@ For **each** entity type your producer covers:
 - [ ] `*Attributes` model is instantiated with all required fields (those without `Optional`)
 - [ ] All mandatory `str` fields are non-empty — use `or ""` / `or "Unknown"` as fallbacks
 - [ ] Free-text fields (summary, title, message, description) pass through `_truncate()`
-- [ ] `event_time` is a timezone-aware `datetime` in UTC:
-  `datetime.fromisoformat(raw).replace(tzinfo=timezone.utc)` or `datetime.now(timezone.utc)`
+- [ ] `event_time` is a timezone-aware `datetime` in UTC parsed from a source
+  timestamp, **or `None`** when the source supplies no usable timestamp:
+  - **Absent means absent** — a date or time the source does not have is `None`
+    (stored as `NULL`), never a substitute.
+  - **Never fabricate** — do not use `datetime.now()` or an epoch sentinel
+    (`1970-01-01T00:00:00Z`) for a source timestamp. Use
+    `resolve_expected_timestamp(...)` (logs at ERROR) when the source API always
+    returns the field, or `parse_source_timestamp(...)` (silent) when absence is
+    expected, from `common.activity_signal.timestamps`.
 - [ ] All relationship types used are in `SUPPORTED_RELATIONSHIP_TYPES`
 - [ ] `direction=None` for symmetric relationships; `direction="OUT"` only when required
 - [ ] Function is wrapped in `try/except` with `logger.warning` and `return None`

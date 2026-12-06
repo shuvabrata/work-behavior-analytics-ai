@@ -67,8 +67,7 @@ def _format_timestamp(ts: str | None) -> str | None:
     if not ts:
         return None
     try:
-        dt_str = ts.replace("Z", "+00:00")
-        dt = datetime.fromisoformat(dt_str)
+        dt = datetime.fromisoformat(ts)
         local_dt = to_app_timezone(dt)
         fmt = getattr(settings, "UI_DATETIME_FORMAT", "%b %d, %Y %I:%M %p")
         title = local_dt.strftime(fmt)
@@ -106,8 +105,8 @@ def render_scan_item(command: dict) -> html.Div:  # type: ignore[type-arg]
     duration_text = None
     if start_dt and end_dt:
         try:
-            s = datetime.fromisoformat(str(start_dt).replace("Z", "+00:00"))
-            e = datetime.fromisoformat(str(end_dt).replace("Z", "+00:00"))
+            s = datetime.fromisoformat(str(start_dt))
+            e = datetime.fromisoformat(str(end_dt))
             delta = e - s
             total_seconds = int(delta.total_seconds())
             if total_seconds < 60:

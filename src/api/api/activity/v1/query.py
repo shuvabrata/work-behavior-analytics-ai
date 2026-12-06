@@ -2,8 +2,9 @@
 
 Uses the typed ORM models (``ActivityAction`` / ``ActivityEvent``) rather than
 raw ``text()`` SQL so queries stay type-checked under mypy strict mode.  The
-cursor is a ``(event_time, id)`` row-value comparison — the same keyset
-pagination the plan specifies, expressed via ``sqlalchemy.tuple_``.
+cursor is a ``(event_time, id)`` keyset position expressed as an explicit
+disjunction that mirrors the ``NULLS LAST`` ordering, so the NULL-time group at
+the tail of the timeline stays reachable.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import and_, case, func, or_, select, tuple_
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.db.models.activity_action import ActivityAction
@@ -99,7 +100,7 @@ async def fetch_actions_for_entity(
             ActivityEvent.entity_id == related_id,
             ActivityEvent.display_name.is_not(None),
         )
-        .order_by(ActivityEvent.event_time.desc())
+        .order_by(ActivityEvent.event_time.desc().nulls_last())
         .limit(1)
         .scalar_subquery()
     )
@@ -112,12 +113,29 @@ async def fetch_actions_for_entity(
     if to_time is not None:
         stmt = stmt.where(ActivityAction.event_time <= to_time)
     if cursor_time is not None and cursor_id is not None:
+        # Rows after the cursor under (event_time DESC NULLS LAST, id DESC):
+        # strictly older, or same instant with a smaller id, or the NULL group
+        # (which sorts after every real timestamp).
         stmt = stmt.where(
-            tuple_(ActivityAction.event_time, ActivityAction.id)
-            < (cursor_time, cursor_id)
+            or_(
+                ActivityAction.event_time < cursor_time,
+                and_(
+                    ActivityAction.event_time == cursor_time,
+                    ActivityAction.id < cursor_id,
+                ),
+                ActivityAction.event_time.is_(None),
+            )
+        )
+    elif cursor_time is None and cursor_id is not None:
+        # Inside the NULL group — tiebreak on id only.
+        stmt = stmt.where(
+            and_(
+                ActivityAction.event_time.is_(None),
+                ActivityAction.id < cursor_id,
+            )
         )
     stmt = stmt.order_by(
-        ActivityAction.event_time.desc(), ActivityAction.id.desc()
+        ActivityAction.event_time.desc().nulls_last(), ActivityAction.id.desc()
     ).limit(limit)
 
     result = await db.execute(stmt)
@@ -159,12 +177,29 @@ async def fetch_event_history(
     if to_time is not None:
         stmt = stmt.where(ActivityEvent.event_time <= to_time)
     if cursor_time is not None and cursor_id is not None:
+        # Rows after the cursor under (event_time DESC NULLS LAST, id DESC):
+        # strictly older, or same instant with a smaller id, or the NULL group
+        # (which sorts after every real timestamp).
         stmt = stmt.where(
-            tuple_(ActivityEvent.event_time, ActivityEvent.id)
-            < (cursor_time, cursor_id)
+            or_(
+                ActivityEvent.event_time < cursor_time,
+                and_(
+                    ActivityEvent.event_time == cursor_time,
+                    ActivityEvent.id < cursor_id,
+                ),
+                ActivityEvent.event_time.is_(None),
+            )
+        )
+    elif cursor_time is None and cursor_id is not None:
+        # Inside the NULL group — tiebreak on id only.
+        stmt = stmt.where(
+            and_(
+                ActivityEvent.event_time.is_(None),
+                ActivityEvent.id < cursor_id,
+            )
         )
     stmt = stmt.order_by(
-        ActivityEvent.event_time.desc(), ActivityEvent.id.desc()
+        ActivityEvent.event_time.desc().nulls_last(), ActivityEvent.id.desc()
     ).limit(limit)
 
     result = await db.execute(stmt)
@@ -204,7 +239,7 @@ async def fetch_display_label(
                 ActivityEvent.avatar_url.is_not(None),
             ),
         )
-        .order_by(ActivityEvent.event_time.desc())
+        .order_by(ActivityEvent.event_time.desc().nulls_last())
         .limit(1)
     )
     result = await db.execute(stmt)

@@ -15,6 +15,8 @@ Verifies that:
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 from pydantic import ValidationError
 
@@ -28,6 +30,7 @@ from common.activity_signal.models import (
     PullRequestAttributes,
     SprintAttributes,
 )
+from common.activity_signal.timestamps import parse_source_timestamp
 
 
 # ---------------------------------------------------------------------------
@@ -49,13 +52,14 @@ def test_commit_attributes_created_at_round_trips() -> None:
 
 @pytest.mark.unit
 def test_commit_attributes_committed_date_raises() -> None:
-    """committed_date is not a declared field; omitting created_at must raise."""
+    """committed_date is not a declared field; it must raise."""
     with pytest.raises((ValidationError, TypeError)):
         CommitAttributes(
             sha="abc",
             message="msg",
             author="Alice",
-            # created_at deliberately omitted
+            created_at="2026-05-01T10:00:00",
+            committed_date="2026-05-01T10:00:00",  # old field name
         )  # type: ignore[call-arg]
 
 
@@ -212,7 +216,7 @@ def test_issue_attributes_old_issue_type_not_canonical() -> None:
 
 @pytest.mark.unit
 def test_issue_attributes_old_created_not_canonical() -> None:
-    """created is not declared; omitting ``created_at`` must raise."""
+    """created is not declared; passing it must raise."""
     with pytest.raises((ValidationError, TypeError)):
         IssueAttributes(
             key="X-1",
@@ -220,7 +224,8 @@ def test_issue_attributes_old_created_not_canonical() -> None:
             priority="High",
             status="Open",
             type="Bug",
-            # created_at deliberately omitted
+            created_at="2026-01-01",
+            created="2026-01-01",  # old field name
         )  # type: ignore[call-arg]
 
 
@@ -378,3 +383,24 @@ def test_supported_relationship_types_retains_legacy_types() -> None:
     required = {"ASSIGNED_TO", "CREATED_BY", "PART_OF", "MEMBER_OF"}
     missing = required - SUPPORTED_RELATIONSHIP_TYPES
     assert not missing, f"Missing legacy types: {missing}"
+
+
+# ---------------------------------------------------------------------------
+# parse_source_timestamp — Z-suffixed ISO parsing
+# ---------------------------------------------------------------------------
+
+
+class TestParseSourceTimestampZ:
+    @pytest.mark.unit
+    def test_z_suffix_returns_utc_aware_datetime(self) -> None:
+        assert parse_source_timestamp("2024-03-15T10:30:00Z") == datetime(
+            2024, 3, 15, 10, 30, tzinfo=timezone.utc
+        )
+
+    @pytest.mark.unit
+    def test_blank_input_returns_none(self) -> None:
+        assert parse_source_timestamp("") is None
+
+    @pytest.mark.unit
+    def test_absent_input_returns_none(self) -> None:
+        assert parse_source_timestamp(None) is None

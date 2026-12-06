@@ -119,7 +119,7 @@ def _decompose_relationships(signal: ActivitySignal) -> list[dict[str, object]]:
         or attrs.get("key")
         or None
     )
-    actions = []
+    actions: list[dict[str, object]] = []
     for rel in signal.relationships:
         actions.append(
             {

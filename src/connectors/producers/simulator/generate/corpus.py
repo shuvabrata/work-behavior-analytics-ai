@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from common.activity_signal.models import ActivitySignal
 
 from connectors.producers.simulator.narratives.engine import NarrativeEngine
@@ -50,5 +52,8 @@ def generate_corpus(
     github_signals, _ = generate_github(context, jira_issue_keys)
     confluence_signals = generate_confluence(context, jira_issue_keys)
     corpus = jira_signals + github_signals + confluence_signals
-    corpus.sort(key=lambda signal: signal.event_time)
+    corpus.sort(
+        key=lambda signal: signal.event_time
+        or datetime.min.replace(tzinfo=timezone.utc)
+    )
     return corpus

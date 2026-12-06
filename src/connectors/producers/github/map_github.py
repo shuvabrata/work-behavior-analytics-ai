@@ -15,7 +15,6 @@ the legacy ``new_*_handler`` modules.
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -94,7 +93,7 @@ def map_commit(
     timestamp = (
         commit.commit.author.date.isoformat()
         if commit.commit.author.date
-        else datetime.now().isoformat()
+        else None
     )
     stats = commit.stats if hasattr(commit, "stats") else None
     url: Optional[str] = None
@@ -187,10 +186,10 @@ def fetch_github_user(user_obj: Any) -> Dict[str, Any]:
         Dict with keys ``login``, ``name``, ``email``, ``created_at``.
         ``email`` is always a lower-cased string, never ``None``.
         ``created_at`` is an ISO-format string when available (NamedUser
-        path), or ``""`` for GitAuthor/unknown fallbacks.
+        path), or ``None`` for GitAuthor/unknown fallbacks.
     """
     if user_obj is None:
-        return {"login": "unknown", "name": "Unknown", "email": "", "created_at": ""}
+        return {"login": "unknown", "name": "Unknown", "email": "", "created_at": None}
 
     # A NamedUser stub (e.g. commit.author on a PR commit) may be created
     # without a URL, so accessing .login/.name/.email raises
@@ -223,7 +222,7 @@ def fetch_github_user(user_obj: Any) -> Dict[str, Any]:
                     (user_obj.email or "").lower(),
                     user_obj.created_at.isoformat()
                     if getattr(user_obj, "created_at", None)
-                    else "",
+                    else None,
                 )
             )
         except WbaRetryTimeoutError:
@@ -237,7 +236,7 @@ def fetch_github_user(user_obj: Any) -> Dict[str, Any]:
             )
             name = login
             email = ""
-            created_at = ""
+            created_at = None
 
         result = {"login": login, "name": name, "email": email, "created_at": created_at}
         _user_cache[login] = result
@@ -257,9 +256,9 @@ def fetch_github_user(user_obj: Any) -> Dict[str, Any]:
         except Exception:
             email = ""
         login = email.split("@")[0] if email else name.lower().replace(" ", "_")
-        return {"login": login, "name": name, "email": email, "created_at": ""}
+        return {"login": login, "name": name, "email": email, "created_at": None}
 
-    return {"login": "unknown", "name": "Unknown", "email": "", "created_at": ""}
+    return {"login": "unknown", "name": "Unknown", "email": "", "created_at": None}
 
 
 def map_pull_request(
@@ -449,7 +448,7 @@ def map_issue(issue: Any, repo_full_name: str) -> Dict[str, Any]:
             labels.append(label_name)
 
     # Timestamps — ISO format strings
-    created_at = issue.created_at.isoformat() if getattr(issue, "created_at", None) else ""
+    created_at = issue.created_at.isoformat() if getattr(issue, "created_at", None) else None
     updated_at = issue.updated_at.isoformat() if getattr(issue, "updated_at", None) else None
 
     # State — "open" or "closed"

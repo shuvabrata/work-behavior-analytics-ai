@@ -131,15 +131,15 @@ def test_build_content_signal() -> None:
     assert signal.attributes.title == "Design Notes"  # type: ignore[union-attr]
 
 
-def test_build_content_signal_leaves_dates_unset_when_absent() -> None:
+def test_build_content_signal_sets_dates_to_none_when_absent() -> None:
     signal = build_content_signal(
         {"id": "page-001", "type": "page", "title": "Undated Page"},
         "https://example.atlassian.net",
         [],
     )
     assert signal is not None
-    assert signal.attributes.created_at == ""       # type: ignore[union-attr]
-    assert signal.attributes.last_updated_at == ""  # type: ignore[union-attr]
+    assert signal.attributes.created_at is None       # type: ignore[union-attr]
+    assert signal.attributes.last_updated_at is None  # type: ignore[union-attr]
 
 
 @pytest.mark.asyncio

@@ -442,8 +442,10 @@ class TestTimelineEndpoint:
             )
         assert page2.status_code == 200
         sql = _compiled_sql(fake_db.statements[-1])
-        # Row-value comparison: (event_time, id) < (cursor_time, cursor_id).
-        assert "(activity_actions.event_time,activity_actions.id)<(" in sql
+        # Keyset predicate must include the NULL-time branch (NULLS LAST) or the
+        # tail of the timeline becomes unreachable.  _compiled_sql strips all
+        # whitespace, so the expected substring has none.
+        assert "activity_actions.event_timeISNULL" in sql
 
     async def test_short_page_omits_cursor(
         self, client: httpx.AsyncClient, fake_db: FakeSession
@@ -499,7 +501,10 @@ class TestTimelineEndpoint:
             )
         assert page2.status_code == 200
         sql = _compiled_sql(fake_db.statements[-1])
-        assert "(activity_events.event_time,activity_events.id)<(" in sql
+        # Keyset predicate must include the NULL-time branch (NULLS LAST) or the
+        # tail of the timeline is unreachable.  _compiled_sql strips all
+        # whitespace, so the expected substring has none.
+        assert "activity_events.event_timeISNULL" in sql
 
     async def test_limit_validation(self, client: httpx.AsyncClient) -> None:
         async with client:

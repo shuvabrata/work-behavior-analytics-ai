@@ -49,13 +49,14 @@ def test_commit_attributes_created_at_round_trips() -> None:
 
 @pytest.mark.unit
 def test_commit_attributes_committed_date_raises() -> None:
-    """committed_date is not a declared field; omitting created_at must raise."""
+    """committed_date is not a declared field; it must raise."""
     with pytest.raises((ValidationError, TypeError)):
         CommitAttributes(
             sha="abc",
             message="msg",
             author="Alice",
-            # created_at deliberately omitted
+            created_at="2026-05-01T10:00:00",
+            committed_date="2026-05-01T10:00:00",  # old field name
         )  # type: ignore[call-arg]
 
 
@@ -212,7 +213,7 @@ def test_issue_attributes_old_issue_type_not_canonical() -> None:
 
 @pytest.mark.unit
 def test_issue_attributes_old_created_not_canonical() -> None:
-    """created is not declared; omitting ``created_at`` must raise."""
+    """created is not declared; passing it must raise."""
     with pytest.raises((ValidationError, TypeError)):
         IssueAttributes(
             key="X-1",
@@ -220,7 +221,8 @@ def test_issue_attributes_old_created_not_canonical() -> None:
             priority="High",
             status="Open",
             type="Bug",
-            # created_at deliberately omitted
+            created_at="2026-01-01",
+            created="2026-01-01",  # old field name
         )  # type: ignore[call-arg]
 
 

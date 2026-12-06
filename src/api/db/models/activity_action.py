@@ -47,7 +47,7 @@ class ActivityAction(Base):
         nullable=False,
     )
     source: Mapped[str] = mapped_column(String(32), nullable=False)
-    event_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    event_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     actor_entity_type: Mapped[str] = mapped_column(String(32), nullable=False)
     actor_entity_id: Mapped[str] = mapped_column(String(255), nullable=False)
     relationship_type: Mapped[str] = mapped_column(String(32), nullable=False)

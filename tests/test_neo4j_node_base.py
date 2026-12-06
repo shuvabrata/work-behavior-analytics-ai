@@ -352,3 +352,28 @@ def test_page_title_used_for_display():
     """Page has title but no name/summary/key — display_name picks title."""
     page = Page(id="pg1", title="Executive Summary", created_at="2026-01-01")
     assert page.display_name() == "Executive Summary"
+
+
+@pytest.mark.unit
+def test_epic_accepts_none_dates_and_omits_them_from_merge():
+    """A None date is admissible and the merge setter drops the property.
+
+    The ``_has_value`` guard treats ``None`` and ``""`` alike, so widening the
+    annotation to ``Optional[str]`` does not change the graph shape.
+    """
+    from unittest.mock import MagicMock
+
+    from connectors.neo4j_db.models import merge_epic
+
+    epic = Epic(
+        id="e_none", key="EPIC-NONE", summary="Epic", priority="High", status="IP",
+        start_date=None, due_date=None, created_at=None, updated_at=None,
+    )
+    session = MagicMock()
+    merge_epic(session, epic)
+
+    query = session.run.call_args.args[0]
+    assert "start_date" not in query
+    assert "due_date" not in query
+    assert "e.created_at" not in query
+    assert "e.updated_at" not in query

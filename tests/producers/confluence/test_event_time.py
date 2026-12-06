@@ -1,11 +1,11 @@
 """Unit tests for Confluence producer event_time logic.
 
 Covers:
-- ``_content_event_time``: priority chain (version.when > history.createdDate > updatedAt > epoch)
-- ``_space_event_time``: priority chain (updatedAt > lastModificationDate > createdAt > creationDate > epoch)
-- ``_comment_timestamp``: priority chain (version.when > history.createdDate > createdAt > epoch)
-- ``_content_created_at``: attribute fallback → empty string (attribute left unset)
-- ``build_person_signal``: no Confluence timestamp → epoch
+- ``_content_event_time``: priority chain (version.when > history.createdDate > updatedAt > None)
+- ``_space_event_time``: priority chain (updatedAt > lastModificationDate > createdAt > creationDate > None)
+- ``_comment_timestamp``: priority chain (version.when > history.createdDate > createdAt > None)
+- ``_content_created_at``: attribute fallback → None (attribute left absent)
+- ``build_person_signal``: no Confluence timestamp → None
 """
 
 from datetime import datetime, timezone
@@ -14,7 +14,6 @@ import logging
 import pytest
 
 from connectors.producers.confluence.main import (
-    _EPOCH,
     _content_event_time,
     _space_event_time,
     _comment_timestamp,
@@ -61,32 +60,34 @@ class TestContentEventTime:
         }
         assert _content_event_time(content).month == 8
 
-    def test_returns_epoch_and_warns_when_all_absent(self, caplog):
+    def test_returns_none_and_logs_error_when_all_absent(self, caplog):
         content = {"id": "page-999"}
-        with caplog.at_level(logging.WARNING):
+        with caplog.at_level(logging.ERROR):
             result = _content_event_time(content)
-        assert result == _EPOCH
+        assert result is None
         assert "page-999" in caplog.text
-        assert "epoch sentinel" in caplog.text
+        assert "Expected timestamp missing" in caplog.text
 
-    def test_returns_epoch_on_empty_content(self, caplog):
-        with caplog.at_level(logging.WARNING):
+    def test_returns_none_on_empty_content(self, caplog):
+        with caplog.at_level(logging.ERROR):
             result = _content_event_time({})
-        assert result == _EPOCH
+        assert result is None
 
     def test_never_returns_now(self):
-        """Fallback must be deterministic epoch, never wall-clock time."""
+        """Fallback must be None, never wall-clock time."""
         result = _content_event_time({})
-        assert result == _EPOCH
+        assert result is None
 
     def test_attaches_utc_when_offset_naive(self):
         content = {"version": {"when": "2024-05-10T14:30:00"}}
         result = _content_event_time(content)
+        assert result is not None
         assert result.tzinfo == _UTC
 
     def test_handles_z_suffix(self):
         content = {"updatedAt": "2024-01-01T00:00:00Z"}
         result = _content_event_time(content)
+        assert result is not None
         assert result.tzinfo is not None
 
 
@@ -121,22 +122,22 @@ class TestSpaceEventTime:
         result = _space_event_time(space)
         assert result == datetime(2020, 5, 10, 6, 0, 0, tzinfo=_UTC)
 
-    def test_returns_epoch_and_warns_when_all_absent(self, caplog):
+    def test_returns_none_and_logs_error_when_all_absent(self, caplog):
         space = {"key": "ENG"}
-        with caplog.at_level(logging.WARNING):
+        with caplog.at_level(logging.ERROR):
             result = _space_event_time(space)
-        assert result == _EPOCH
+        assert result is None
         assert "ENG" in caplog.text
-        assert "epoch sentinel" in caplog.text
+        assert "Expected timestamp missing" in caplog.text
 
-    def test_returns_epoch_on_empty_space(self, caplog):
-        with caplog.at_level(logging.WARNING):
+    def test_returns_none_on_empty_space(self, caplog):
+        with caplog.at_level(logging.ERROR):
             result = _space_event_time({})
-        assert result == _EPOCH
+        assert result is None
 
     def test_never_returns_now(self):
         result = _space_event_time({})
-        assert result == _EPOCH
+        assert result is None
 
     def test_updated_at_wins_over_creation(self):
         """More recent update must take precedence over creation timestamp."""
@@ -173,21 +174,22 @@ class TestCommentTimestamp:
         result = _comment_timestamp(comment)
         assert result == datetime(2022, 4, 15, 8, 30, 0, tzinfo=_UTC)
 
-    def test_returns_epoch_and_warns_when_absent(self, caplog):
+    def test_returns_none_and_logs_error_when_absent(self, caplog):
         comment = {"id": "cmt-42"}
-        with caplog.at_level(logging.WARNING):
+        with caplog.at_level(logging.ERROR):
             result = _comment_timestamp(comment)
-        assert result == _EPOCH
+        assert result is None
         assert "cmt-42" in caplog.text
+        assert "Expected timestamp missing" in caplog.text
 
-    def test_returns_epoch_on_empty_comment(self, caplog):
-        with caplog.at_level(logging.WARNING):
+    def test_returns_none_on_empty_comment(self, caplog):
+        with caplog.at_level(logging.ERROR):
             result = _comment_timestamp({})
-        assert result == _EPOCH
+        assert result is None
 
     def test_never_returns_now(self):
         result = _comment_timestamp({})
-        assert result == _EPOCH
+        assert result is None
 
 
 # ---------------------------------------------------------------------------
@@ -214,37 +216,42 @@ class TestContentCreatedAt:
         result = _content_created_at(content)
         assert result == "2021-11-01T08:00:00Z"
 
-    def test_returns_empty_string_and_warns_when_absent(self, caplog):
+    def test_returns_none_and_warns_when_absent(self, caplog):
         content = {"id": "page-007"}
         with caplog.at_level(logging.WARNING):
             result = _content_created_at(content)
-        assert result == ""
+        assert result is None
         assert "page-007" in caplog.text
 
     def test_never_returns_epoch_string(self):
-        """Fallback must leave the attribute unset, never a 1970 date."""
-        assert _content_created_at({}) == ""
+        """Fallback must leave the attribute absent, never a 1970 date."""
+        assert _content_created_at({}) is None
 
 
 class TestContentLastUpdatedAt:
-    def test_returns_empty_string_when_all_fields_absent(self):
-        assert _content_last_updated_at({"id": "page-008"}) == ""
+    def test_returns_none_when_all_fields_absent(self):
+        assert _content_last_updated_at({"id": "page-008"}) is None
 
 
 # ---------------------------------------------------------------------------
-# build_person_signal — no Confluence user timestamp → epoch
+# build_person_signal — no Confluence user timestamp → None
 # ---------------------------------------------------------------------------
 
 
 class TestBuildPersonSignalEventTime:
-    def test_event_time_is_epoch(self):
+    def test_event_time_is_none(self):
         user_data = {"publicName": "Bob", "displayName": "Bob Smith"}
         signal = build_person_signal(user_data, "acc-001", _BASE_URL)
         assert signal is not None
-        assert signal.event_time == _EPOCH
+        assert signal.event_time is None
 
-    def test_epoch_regardless_of_user_richness(self):
-        """Even a fully populated user gets epoch — no Confluence timestamp API."""
+    def test_does_not_log_error_for_dateless_person(self, caplog):
+        with caplog.at_level(logging.ERROR):
+            build_person_signal({"publicName": "Bob"}, "acc-001", _BASE_URL)
+        assert "Expected timestamp missing" not in caplog.text
+
+    def test_none_regardless_of_user_richness(self):
+        """Even a fully populated user gets None — no Confluence timestamp API."""
         user_data = {
             "publicName": "Alice",
             "displayName": "Alice Wonderland",
@@ -252,10 +259,10 @@ class TestBuildPersonSignalEventTime:
         }
         signal = build_person_signal(user_data, "acc-alice", _BASE_URL)
         assert signal is not None
-        assert signal.event_time == _EPOCH
+        assert signal.event_time is None
 
-    def test_epoch_is_stable_across_calls(self):
+    def test_none_is_stable_across_calls(self):
         s1 = build_person_signal({"publicName": "U1"}, "uid-1", _BASE_URL)
         s2 = build_person_signal({"publicName": "U2"}, "uid-2", _BASE_URL)
         assert s1 is not None and s2 is not None
-        assert s1.event_time == s2.event_time == _EPOCH
+        assert s1.event_time is None and s2.event_time is None

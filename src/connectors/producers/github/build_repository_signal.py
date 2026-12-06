@@ -1,38 +1,33 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, Optional
 
 from common.activity_signal.models import ActivitySignal, RepositoryAttributes
+from common.activity_signal.timestamps import resolve_expected_timestamp
 from common.logger import logger
 
 from connectors.producers.github.constants import (
     _SOURCE,
     _VERSION,
-    _EPOCH,
     _connector_url,
 )
 
 
-def _repo_event_time(repo_data: Dict[str, Any]) -> datetime:
+def _repo_event_time(repo_data: Dict[str, Any]) -> Optional[datetime]:
     """Parse ``created_at`` from *repo_data* into a UTC datetime.
 
     Repository ``event_time`` uses ``created_at`` because the repo node is a
     structural anchor — its identity doesn't change when content is pushed.
-    Falls back to the epoch sentinel with a warning if the field is absent.
+    Returns ``None`` when the field is absent; ``created_at`` is expected to
+    always be present, so its absence logs at ERROR.
     """
-    raw = repo_data.get("created_at") or ""
-    if raw:
-        try:
-            ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-            return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-        except (ValueError, TypeError):
-            pass
-    logger.warning(
-        f"Repository '{repo_data.get('full_name')}' has no created_at — using epoch sentinel."
+    return resolve_expected_timestamp(
+        repo_data.get("created_at"),
+        entity_label=f"Repository '{repo_data.get('full_name')}'",
+        field="created_at",
     )
-    return _EPOCH
 
 def build_repository_signal(repo_data: Dict[str, Any]) -> Optional[ActivitySignal]:
     """Build an ActivitySignal for a GitHub Repository."""

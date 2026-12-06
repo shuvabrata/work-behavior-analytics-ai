@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 
@@ -7,30 +7,24 @@ from common.activity_signal.models import (
     PersonAttributes,
     Relationship,
 )
+from common.activity_signal.timestamps import parse_source_timestamp
 from common.activity_signal.wba_node_id import wba_format
 from common.logger import logger
 
 from connectors.producers.github.constants import (
     _SOURCE,
     _VERSION,
-    _EPOCH,
     _connector_url
 )
 
-def _person_event_time(person_data: Dict[str, Any]) -> datetime:
+def _person_event_time(person_data: Dict[str, Any]) -> Optional[datetime]:
     """Parse ``created_at`` from *person_data* into a UTC datetime.
 
-    Falls back to the epoch sentinel without a warning — expected behaviour
-    for GitAuthor-path persons (commit authors with no GitHub account).
+    The GitHub API supplies no timestamp for a Person, so a missing value is
+    expected, not a bug: this never fabricates a timestamp and returns ``None``
+    without logging.
     """
-    raw = person_data.get("created_at") or ""
-    if raw:
-        try:
-            ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-            return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-        except (ValueError, TypeError):
-            pass
-    return _EPOCH
+    return parse_source_timestamp(person_data.get("created_at"))
 
 
 def build_person_signal(

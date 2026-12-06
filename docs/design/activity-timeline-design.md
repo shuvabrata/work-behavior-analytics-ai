@@ -108,7 +108,7 @@ One row per distinct state of an entity. Backs `scope=history`.
 | `source` | `VARCHAR(32)` | `github` / `jira` / `confluence`. |
 | `entity_type` | `VARCHAR(32)` | `Person`, `Issue`, `Page`, `PullRequest`, `Commit`, … |
 | `entity_id` | `VARCHAR(255)` | Raw id within the source. |
-| `event_time` | `TIMESTAMPTZ` | When the event happened in the source system. |
+| `event_time` | `TIMESTAMPTZ`, nullable | When the event happened in the source system. `NULL` when the source supplies no usable timestamp — absence is stored as absence, never substituted. |
 | `ingestion_time` | `TIMESTAMPTZ` | `DEFAULT NOW()`. |
 | `display_name` | `VARCHAR(512)` | Computed at write time (see 4.2). |
 | `avatar_url` | `VARCHAR(1024)` | `Person` only, else `NULL`. |
@@ -120,12 +120,18 @@ Constraints and indexes:
 
 ```
 UNIQUE (signal_id)                                        -- uq_activity_events_signal_id
-UNIQUE (source, entity_type, entity_id, event_time, content_hash)  -- uq_activity_events_dedup
+UNIQUE NULLS NOT DISTINCT (source, entity_type, entity_id, event_time, content_hash)  -- uq_activity_events_dedup
 INDEX  idx_activity_events_lookup (source, entity_type, entity_id, event_time DESC)
 ```
 
 `source` leads the lookup index so a query scoped to a full WBA key
 (`source + type + id`) hits one index.
+
+`uq_activity_events_dedup` includes `event_time`, which is nullable, so it is
+declared `NULLS NOT DISTINCT` (Postgres 15+). Without that flag Postgres treats
+each `NULL` as distinct, `ON CONFLICT` stops matching for NULL-time rows, and
+every re-scan inserts a duplicate. Postgres ≥ 15 is therefore a hard requirement
+for this schema.
 
 ### 3.2 `activity_actions` — normalized relationship rows
 
@@ -136,7 +142,7 @@ One row per relationship observed in a signal. Backs `scope=activity`.
 | `id` | `BIGSERIAL` PK | Keyset tie-breaker. |
 | `signal_id` | `UUID` | FK → `activity_events.signal_id` `ON DELETE CASCADE`. |
 | `source` | `VARCHAR(32)` | Data integration source. |
-| `event_time` | `TIMESTAMPTZ` | Copied from the parent event. |
+| `event_time` | `TIMESTAMPTZ`, nullable | Copied from the parent event; `NULL` when the parent event has none. |
 | `actor_entity_type` / `actor_entity_id` | `VARCHAR` | Who initiated the relationship. |
 | `relationship_type` | `VARCHAR(32)` | `CREATED`, `REVIEWED`, `COMMENTED_ON`, … |
 | `target_entity_type` / `target_entity_id` | `VARCHAR` | What the action targeted. |
@@ -220,6 +226,8 @@ For each signal:
      returns the command tag string (`"INSERT 0 1"` inserted / `"INSERT 0 0"`
      deduped), not an object with `.rowcount`.
    - The unique constraint is the dedup guard; an identical re-scan is a no-op.
+     It is `NULLS NOT DISTINCT`, so this holds even when `event_time` is `NULL`
+     (see §3.1).
 5. Only when the event row was actually inserted, decompose
    `signal.relationships[]` into `activity_actions` rows:
    - `actor_*` ← the signal's own `entity_type` / `id`.
@@ -255,7 +263,7 @@ Response shape (`model.py`):
 ```python
 class TimelineEvent:
     signal_id: str            # UUID string
-    event_time: datetime
+    event_time: datetime | None   # None when the source supplied no usable timestamp
     relationship_type: str    # "CREATED", "REVIEWED"; "STATE_CHANGE" for history
     summary: str | None
     entity_type: str          # the *other* side (activity) / own type (history)
@@ -611,7 +619,7 @@ complete sentence the card fragments:
 | 5 | **Batched, async, non-fatal writes** | Keeps the critical graph path fast; a Postgres outage degrades history, never ingestion. Neo4j remains the source of truth. |
 | 6 | **No backfill** | Deliberate scope cut — the store accumulates from ship date. Avoids a replay mechanism and the ambiguity of reconstructing "meaningful" history from JSONL. |
 | 7 | **WBA canonical key is the sole identity** | One opaque string covers every source and entity type, so a single `wba_ids` param drives multi-lane queries; parsing happens server-side. |
-| 8 | **Keyset (cursor) pagination, per lane** | `(event_time, id)` keyset is $O(\log n)$ per page regardless of depth, so "walk backward through all history" needs no offset floor. Each lane evolves independently. |
+| 8 | **Keyset (cursor) pagination, per lane** | `(event_time, id)` keyset is $O(\log n)$ per page regardless of depth, so "walk backward through all history" needs no offset floor. Each lane evolves independently. Because `event_time` is nullable, the ordering uses `NULLS LAST` and the keyset predicate is an explicit disjunction (`event_time < cursor`, or same instant with a smaller id, or the whole NULL group) rather than a row-value comparison — a plain `(event_time, id) < (cursor_time, id)` returns `NULL` for every comparison against a NULL time and would make the tail of the timeline permanently unreachable. A cursor whose time is `NULL` encodes it as the `~` token. |
 | 9 | **Optimistic `next_cursor`** | Emitting a cursor whenever a page is full avoids a second COUNT query per lane; the client reconciles by clearing the cursor on an empty page. |
 | 10 | **Range is a *filter*, not a paging horizon** | A preset like "Last 30 days" would disagree with the visible page (only `limit` events per lane load at first), looking broken. Default *All time* sends no lower bound; only an explicit Custom range bounds the window. |
 | 11 | **Group by is client-side; range/scope refetch** | Re-bucketing existing events is instant and lossless; changing the filter or what data is requested must hit the server. |

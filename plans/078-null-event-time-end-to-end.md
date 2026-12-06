@@ -9,9 +9,16 @@
 >
 > **Drift check (run first)**:
 > `git diff --stat 6baa9c4c..HEAD -- src/common/activity_signal/ src/api/api/activity/ src/api/db/ src/api/alembic/versions/ src/connectors/consumers/ src/connectors/producers/ src/connectors/neo4j_db/models.py src/ui/pages/timeline/ docs/design/spec-activity-signal.md tests/`
+>
 > If any in-scope file changed since this plan was written, compare the
 > "Current state" excerpts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
+>
+> Pre-checked while reviewing: the only change since the stamp is
+> `src/connectors/neo4j_db/models.py` (+31/-2, the `_ordered_timestamp_bounds`
+> datetime-comparison fix) and its new test `tests/test_edge_timestamp_ordering.py`.
+> Both are out of scope and no excerpt below has drifted, so a non-empty diff
+> from this one file is expected — do not treat it as drift.
 
 ## Status
 
@@ -221,10 +228,13 @@ not what the source claims: the lookback windows (`jira/fetch_jira.py:38`,
 
 ### What does NOT need to change (verified)
 
-- **Neo4j** — `_has_value` (`src/connectors/neo4j_db/models.py:17-28`) drops
-  `None`/`""`/`[]`, and the edge aggregation filters truthy timestamps
-  (`models.py:1933-1938`), so a `None` never reaches `datetime()`. Node
-  dataclasses already type these `Optional[str]`. No change.
+- **Neo4j *node* properties** — `_has_value`
+  (`src/connectors/neo4j_db/models.py:17-28`) drops `None`/`""`/`[]`, and the
+  edge aggregation filters truthy timestamps (`models.py:1933-1938`), so a
+  `None` never reaches `datetime()`. Node dataclasses already type these
+  `Optional[str]`. No change. **This does not extend to relationship
+  `properties`** — those are interpolated inline into `MERGE`, where a null
+  value raises rather than dropping the key. See Step 8.
 - **Elasticsearch** — `elasticsearch_sink.py:62` already writes `None` for a
   falsy `event_time`. No change.
 - **`ActivityWriter`** — passes `signal.event_time` straight through
@@ -255,6 +265,19 @@ not what the source claims: the lookback windows (`jira/fetch_jira.py:38`,
 Activate the virtualenv (`source .venv/bin/activate`). `PYTHONPATH=src` is
 required for anything importing app code.
 
+**Alembic needs an explicit `DATABASE_URL` from the host shell.** The repo's
+`.env` points `DATABASE_URL` at the Compose-internal host `postgres`, which does
+not resolve from the host — alembic fails to connect unless you override it with
+the published host port:
+
+```bash
+cd src/api && DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/postgres alembic upgrade head
+```
+
+Use that form for every alembic command in this plan. If the override is wrong
+for your environment, `docker compose config` / `.env` shows the real values —
+do not guess a password.
+
 | Purpose | Command | Expected on success |
 |---|---|---|
 | Migrations | `cd src/api && alembic upgrade head` | exit 0 |
@@ -279,11 +302,12 @@ required for anything importing app code.
 - `src/api/api/activity/v1/mock_data.py`
 - `src/api/db/models/activity_event.py`
 - `src/api/db/models/activity_action.py`
+- `src/connectors/consumers/activity_writer.py` (one annotation line only — Step 4b(b))
 - `src/api/alembic/versions/<new>_null_event_time.py` (create)
 - `docs/design/spec-activity-signal.md` (regenerated)
 
 *Producers*
-- `src/connectors/producers/github/constants.py` (delete `_EPOCH` if unused — Step 9)
+- `src/connectors/producers/github/constants.py` (delete `_EPOCH` — Step 9, after its seven importers are cleaned up in the same step)
 - `src/connectors/producers/github/build_repository_signal.py`
 - `src/connectors/producers/github/build_commit_signal.py`
 - `src/connectors/producers/github/build_pull_request_signal.py`
@@ -296,6 +320,7 @@ required for anything importing app code.
 - `src/connectors/producers/github/process_single_pr.py`
 - `src/connectors/producers/jira/main.py`
 - `src/connectors/producers/confluence/main.py`
+- `src/connectors/producers/simulator/generate/corpus.py` (one line only — Step 3b)
 
 *Tests*
 - `tests/producers/jira/test_event_time.py`
@@ -307,13 +332,19 @@ required for anything importing app code.
 - `tests/test_activity_null_event_time.py` (create)
 
 **Out of scope** (do NOT touch, even though they look related):
-- `src/connectors/producers/simulator/**` — it never writes an epoch sentinel or
-  `now()`; it samples `event_time` from `time/profiles.py` and derives every
-  other date from it. It writes no fabricated *source* date, so it needs no
-  change. Excluded.
+- `src/connectors/producers/simulator/**` — **except** the single line in
+  `generate/corpus.py` named in Step 3b. The simulator never writes an epoch
+  sentinel or `now()`; it samples `event_time` from `time/profiles.py` and
+  derives every other date from it. It writes no fabricated *source* date, so it
+  needs no behavioural change. It is touched only because Step 3's type widening
+  reaches its sort key and `mypy src/` checks it.
 - `src/connectors/consumers/sinks/neo4j_sink.py`,
-  `src/connectors/consumers/sinks/elasticsearch_sink.py`,
-  `src/connectors/consumers/activity_writer.py` — already `None`-correct.
+  `src/connectors/consumers/sinks/elasticsearch_sink.py` — already
+  `None`-correct. `src/connectors/consumers/activity_writer.py` is
+  `None`-correct at *runtime* too (it passes `signal.event_time` straight
+  through), but its `_decompose_relationships` needs one type annotation to
+  satisfy mypy after Step 3's widening — Step 4b(b) is that single line and is
+  the only permitted edit to the file.
 - `src/connectors/neo4j_db/models.py` — no Neo4j schema change.
 - `src/ui/pages/timeline/**` — the grid's existing `None` handling (dropping the
   event) is acceptable; do not add an "unknown date" bucket here.
@@ -428,7 +459,60 @@ Check the `ActivitySignal` docstring examples (`models.py:453`, `:468`, `:545`)
 — they already use `datetime.utcnow()`; leave them unless the type change makes
 them invalid.
 
-**Verify**: `PYTHONPATH=src python -c "from common.activity_signal.models import ActivitySignal; print(ActivitySignal.model_fields['event_time'].is_required())"` → prints `False`; then `mypy src/` → exit 0
+**Verify**: `PYTHONPATH=src python -c "from common.activity_signal.models import ActivitySignal; print(ActivitySignal.model_fields['event_time'].is_required())"` → prints `False`
+
+Do **not** run `mypy src/` yet — Step 3b and Step 4b close the call sites the
+widening breaks. Run it once after Step 4b.
+
+### Step 3b: Keep the simulator corpus sort type-clean
+
+`src/connectors/producers/simulator/generate/corpus.py:53` sorts signals by
+`event_time`, which Step 3 just widened to `datetime | None`. mypy strict
+rejects a `sort` key that can return `None`:
+
+```
+error: Argument "key" to "sort" of "list" has incompatible type
+"Callable[[ActivitySignal], datetime | None]"; expected
+"Callable[..., SupportsDunderLT[Any] | SupportsDunderGT[Any]]"
+```
+
+`mypy.ini` does not exclude the simulator (its `exclude` is only
+`__pycache__|\.mypy_cache|\.venv|build|dist`), so this file is checked by the
+`mypy src/` gate and must compile. The simulator itself stays out of scope — it
+never fabricates a source date — but this one line must be made type-clean.
+
+Current line 53:
+
+```python
+    corpus.sort(key=lambda signal: signal.event_time)
+```
+
+The simulator never actually produces a `None` `event_time`, so the change is
+purely for the type checker and must not alter ordering. Replace with:
+
+```python
+    corpus.sort(
+        key=lambda signal: signal.event_time
+        or datetime.min.replace(tzinfo=timezone.utc)
+    )
+```
+
+That module currently has **no** `datetime` import, so add one at the top
+(after the docstring, before the `common.activity_signal` import, to keep the
+first-party import block together):
+
+```python
+from datetime import datetime, timezone
+```
+
+A `# type: ignore` comment is an acceptable alternative, but note mypy emits
+**two** errors for this expression (`arg-type` on the `key` argument and
+`return-value` on the lambda), so the bare `# type: ignore` form is needed —
+`# type: ignore[arg-type]` alone leaves the `return-value` error and fails the
+gate. Prefer the explicit-`or` form above. Do **not** touch anything else under
+`simulator/**`.
+
+**Verify**: `mypy src/connectors/producers/simulator/generate/corpus.py` → exit 0
 
 ### Step 4: Make the seven required attribute dates Optional
 
@@ -452,7 +536,93 @@ error, logs "Skipping … signal (validation error)", and returns `None` — so 
 **entire signal is dropped**, silently converting a missing date into a missing
 entity. The exception would be caught by the builders' broad `except Exception`.
 
-**Verify**: `mypy src/` → exit 0
+**Verify**: `PYTHONPATH=src python -c "
+from common.activity_signal.models import (
+    CommitAttributes, PullRequestAttributes, IssueAttributes,
+    EpicAttributes, InitiativeAttributes, PageAttributes, BlogpostAttributes,
+)
+for m in (CommitAttributes, PullRequestAttributes, IssueAttributes, EpicAttributes,
+          InitiativeAttributes, PageAttributes, BlogpostAttributes):
+    assert not m.model_fields['created_at'].is_required(), m.__name__
+print('ok')"` → prints `ok`
+
+Do **not** run `mypy src/` yet — it will still report the five widening errors
+enumerated in Step 4b, three of which no later step fixes. Run it once after
+Step 4b.
+
+### Step 4b: Close the remaining mypy widening errors
+
+`mypy --no-incremental src/` (clean cache) after Steps 3–4 reports **exactly**
+these five errors in three files. Re-run it and confirm the list matches before
+editing anything — a different list means the tree has drifted and is a STOP
+condition.
+
+```
+src/connectors/consumers/activity_writer.py:139: error: Incompatible return value type (got "list[dict[str, datetime | str | None]]", expected "list[dict[str, object]]")  [return-value]
+src/api/api/activity/v1/mock_data.py:371: error: Argument "key" to "sort" ... "Callable[[TimelineEvent], datetime | None]" ...  [arg-type]
+src/api/api/activity/v1/mock_data.py:371: error: Incompatible return value type (got "datetime | None", expected ...)  [return-value]
+src/api/api/activity/v1/mock_data.py:388: error: Argument 1 to "_encode_cursor" has incompatible type "datetime | None"; expected "datetime"  [arg-type]
+src/api/api/activity/v1/service.py:332: error: Argument 1 to "_encode_cursor" has incompatible type "datetime | None"; expected "datetime"  [arg-type]
+```
+
+Three of these are closed by later steps already: `service.py:332` and
+`mock_data.py:388` by Step 12 (the cursor widening), and `mock_data.py:371` by
+Step 11+12's sibling treatment below. The remaining two need edits this step
+describes. Fix them now so the gate is clean as soon as Step 12 lands.
+
+**(a) `src/api/api/activity/v1/mock_data.py:371` — the mock event sort.**
+This is the same `datetime | None` sort-key problem Step 3b solved for
+`corpus.py`, in a file the plan names in scope but never called out. The
+module already imports `datetime, timedelta, timezone` (`mock_data.py:33`), so
+no import change is needed. Current line 371:
+
+```python
+    events.sort(key=lambda event: event.event_time, reverse=True)
+```
+
+Replace with:
+
+```python
+    events.sort(
+        key=lambda event: event.event_time
+        or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+```
+
+`TimelineEvent.event_time` is `datetime | None` (`model.py:54-56`), and mock
+data always sets it, so this is type-only and must not alter ordering.
+
+**(b) `src/connectors/consumers/activity_writer.py:139` — the actions list.**
+This file is listed out of scope ("already `None`-correct"), but that claim is
+about *runtime* `None` handling, not about mypy's inference — and the widening
+in Step 3 does break its annotation. The error is a **typing** violation, not a
+behaviour change: `_decompose_relationships` (`activity_writer.py:106`) declares
+`-> list[dict[str, object]]` and builds `actions = []` unannotated, so mypy
+infers the literal's element type from its values. With `event_time` widening
+from `datetime` to `datetime | None`, the join of `datetime | None` with the
+other `str | None` values is `datetime | str | None`, which `list`'s
+invariance rejects against `dict[str, object]`.
+
+The fix is one annotation on the local, at `activity_writer.py:122` — no
+behaviour change, no other line touched:
+
+```python
+    actions: list[dict[str, object]] = []
+```
+
+This is the minimal correct fix and it is **in scope for this step by
+exception**: the plan's out-of-scope note for this file is a runtime claim, and
+without this one line the `mypy src/` gate cannot pass. Do **not** restructure
+`_decompose_relationships`, change its return type, or alter any runtime value
+in the file. The runtime `None`-correctness the out-of-scope note refers to is
+already present (`signal.event_time` is passed straight through to the
+`activity_events` insert at `:299` and the `activity_actions` insert at `:344`,
+where SQLAlchemy renders `None` as `NULL`); this step changes nothing about
+that.
+
+**Verify**: `mypy --no-incremental src/` → exactly 2 errors remain
+(`service.py:332`, `mock_data.py:388`), both closed by Step 12
 
 ### Step 5: Route the epoch sites through a shared "expected vs. absent" resolver
 
@@ -589,21 +759,61 @@ and would train operators to ignore the alert that Step 5 exists to raise.
   `logger.warning` to `logger.error` and setting `ts = None`.
 
 **Downstream contract change you must also honour.** Today `ts` is always a
-`str`, so two consumers index it unconditionally:
+`str`, so two consumers read it unconditionally:
 
 - `github/build_issue_signal.py:226` — `"timestamp": comment.get("timestamp")`
-  (already `.get`, so `None` passes through);
-- `github/build_pull_request_signal.py:174` —
-  `properties={"timestamp": comment["timestamp"]}` (a `KeyError` if the key is
-  dropped, but `None` is fine).
+  (already `.get`, so a `None` value passes straight through);
+- `github/build_pull_request_signal.py:174` — `properties={"timestamp": comment["timestamp"]}`.
 
-Both build a `Relationship`, whose `properties` is
-`Optional[Dict[str, Any]]`. A `None` value inside that dict reaches
-`merge_relationship` (`src/connectors/neo4j_db/models.py:1849-1873`), which
-passes it to `MERGE ... {timestamp: $timestamp}` — and Neo4j `MERGE` treats
-`NULL` as equivalent to a missing value, so the property is simply not set.
-That is the desired outcome, but it **must be verified by the tests in Step 16**
-rather than assumed. If a test shows otherwise, STOP and report.
+Once `ts` may be `None`, **do not pass `None` as the property value.** An inline
+`MERGE` property with a null value is a hard server error, not a no-op — Neo4j
+rejects it with:
+
+```
+ClientError: Cannot merge the following relationship because of null property
+value for 'timestamp'
+```
+
+(verified on Neo4j 5.26.33). `merge_relationship`
+(`src/connectors/neo4j_db/models.py:1829`) sends the property inline via
+`MERGE (from)-[r:TYPE {timestamp: $timestamp}]->(to)` and `_execute` consumes the
+result, so the error surfaces to the caller. The consumer's handler
+(`src/connectors/consumers/main.py:193-197`) catches it, logs
+`nacking to DLQ`, and calls `message.nack(requeue=False)` — so the **entire
+signal is dropped from Neo4j** (the entity and every one of its edges), and the
+Elasticsearch and timeline writes below it never run.
+
+**Omit the key instead of setting it to `None`**, mirroring the existing
+`_edge_timestamp_properties` guard (`confluence/main.py:322`, which Step 9
+rewrites). In both builders, build the property dict conditionally:
+
+```python
+props: dict[str, Any] = {"timestamp": ts} if ts else {}
+```
+
+then pass `properties=props` (or omit the `properties` argument entirely when
+empty). Apply the same rule to any other `properties={"timestamp": ...}` site
+whose value can become `None`.
+
+`ts` is `comment.get("timestamp")` / `comment["timestamp"]` — the key itself must
+still be present in `comments_data`, so keep the producer-side dict shape
+(`{"login": ..., "timestamp": None}`) unchanged; only the Neo4j property dict is
+conditional.
+
+**Scope of "any other site" — read this before grepping.** Only *these two*
+github sites can supply `None`. The Jira producer's
+`properties={"timestamp": comment.get("timestamp", "")}` sites
+(`jira/main.py:321`, `:481`, `:729`) default to the empty string, and its
+`"timestamp": c.get("created", "")` (`:918`) does the same, so their property
+value is `""` — never `None`. An empty string is a *different* problem (a
+junk-but-present property, out of scope here) and does **not** raise the Neo4j
+error. Leave all four alone; do not "fix" them as part of this step. The plan's
+list for Step 8 is exhaustive, so if a grep still turns up a
+`properties={"timestamp": ...}` site whose value genuinely can be `None`, that
+is the STOP condition — report it, don't broaden the step.
+
+Simulator sites (`simulator/generate/*.py`) are out of scope and interpolate a
+non-null `iso(event_time)`.
 
 ### Step 9: Delete the sentinel constants
 
@@ -620,10 +830,50 @@ With `when: datetime | None` the comparison becomes `None != _EPOCH` → always
 opposite of the post-073 intent. Rewrite the guard as `if when is not None:` and
 widen the parameter to `when: Optional[datetime]`.
 
-Then sweep for stragglers. `_EPOCH` exists in **no** module outside
-`src/connectors/producers/` (verified), so this list is exhaustive:
+**Delete the now-orphaned imports.** The three removals above are only the
+*definitions*. Each of the seven github builders still does
+`from connectors.producers.github.constants import (... _EPOCH ...)` and used it
+in the `return _EPOCH` that Step 7 replaced — so `_EPOCH` is now an unused import
+in every one of them. Remove the `_EPOCH,` line from the
+`from connectors.producers.github.constants import (...)` block in each of:
 
-**Verify**: `rtk proxy grep -rn "_EPOCH" src/` → no matches; `rtk proxy grep -rn "epoch sentinel" src/` → no matches
+- `github/build_team_signal.py`
+- `github/build_repository_signal.py`
+- `github/build_pull_request_signal.py`
+- `github/build_person_signal.py`
+- `github/build_issue_signal.py`
+- `github/build_file_signal.py`
+- `github/build_commit_signal.py`
+
+Deleting `constants.py`'s definition while these imports remain would raise
+`ImportError` at producer startup, and leaving the imports in place fails the
+`pylint src --score=y` ≥ 10.0 gate on `unused-import` (×7).
+
+**Sweep the phrase "epoch sentinel" too.** It appears 18 times in `src/`
+(`jira/main.py` 4, `confluence/main.py` 3, the seven github builders 11), split
+**9 docstrings and 9 log strings**. Step 7 rewrites the log *calls* but not their
+message text, and no step touches the docstrings at all — so the criterion below
+cannot pass until every one is rewritten to describe returning `None`.
+
+Two of those docstrings describe **dateless-by-contract** sites
+(`github/build_team_signal.py:23`, `github/build_person_signal.py:23`) whose
+behaviour Step 7 deliberately leaves silent. For those, word it as "never
+fabricates a timestamp" — do **not** promise an ERROR log the code intentionally
+does not emit.
+
+**Verify**: `rtk proxy grep -rn "_EPOCH" src/ --include="*.py"` → no matches;
+`rtk proxy grep -rn "epoch sentinel" src/ --include="*.py"` → no matches.
+
+The `--include="*.py"` matters. `src/` contains 82 `__pycache__` directories
+holding stale `.pyc` copies of the pre-change modules, and a bare `grep -r`
+searches those too. It reports them as `binary file matches` **on stderr**, and
+crucially **exits 0** — so a stale `.pyc` makes the bare command look like it
+found something even after every `.py` is clean. Since the criterion here is
+"no matches" (exit 1), scope both checks to `--include="*.py"`.
+
+Do not try to "fix" the bytecode by hand: `__pycache__/` is gitignored, so those
+files are regenerated from source on the next import and are not part of the
+change under review.
 
 ### Step 10: Regenerate the spec doc
 
@@ -776,11 +1026,25 @@ running the test and reading the failure output rather than hand-normalising.
   `"Expected timestamp missing"`.
 - `tests/producers/jira/test_event_time.py` — same.
 - `tests/producers/confluence/test_event_time.py` — same, for
-  `_content_event_time`, `_space_event_time`, `_comment_timestamp`.
-- `tests/test_jira_producer_phase4.py:410-412` —
+  `_content_event_time`, `_space_event_time`, `_comment_timestamp`.- `tests/test_jira_producer_phase4.py:410-412` —
   `test_returns_epoch_on_empty` asserts `_event_time_from("", "") == _EPOCH`.
   Rename it and assert `is None`. This file **does** carry
   `pytestmark = pytest.mark.unit` (`:34`), so it runs in the CI gate.
+
+**All four of those test files import `_EPOCH` at module level** — Step 9 deletes
+the constant, so each import must be removed in the same change or the file
+raises `ImportError` at collection:
+
+- `tests/producers/github/test_github_event_time.py:14` —
+  `from connectors.producers.github.constants import _EPOCH` (whole line)
+- `tests/producers/jira/test_event_time.py:17` — the `_EPOCH,` entry in the
+  `from connectors.producers.jira.main import (...)` block
+- `tests/producers/confluence/test_event_time.py:17` — same, in its import block
+- `tests/test_jira_producer_phase4.py:20` — same
+
+The `pylint`/`flake8` gates cannot catch this: `.flake8` sets
+`extend-exclude = .venv,tests`, and `pylint src` never sees `tests/`. The failing
+signal is the test run itself.
 
 ### Step 15: Close the marker gap in the Jira producer tests
 
@@ -828,10 +1092,20 @@ assertions that genuinely need the live stack:
   one `activity_events` row. This is the assertion that catches a regression to
   default `NULLS DISTINCT`. Use `tests/test_auth_integration.py` as the pattern
   for a live-stack test.
-- **A `None` relationship property is accepted by Neo4j** — build a
-  `COMMENTED_ON` relationship with `properties={"timestamp": None}`, run
-  `merge_relationship`, and assert the edge is created without a `timestamp`
-  property. This is the assumption Step 8 relies on and no unit test can prove.
+- **A `None` relationship property is rejected, and the omitted-key form works** —
+  two assertions that pin Step 8's contract:
+  1. Build a `COMMENTED_ON` relationship with `properties={"timestamp": None}`,
+     run `merge_relationship`, and assert it **raises** (Neo4j
+     `Cannot merge the following relationship because of null property value`).
+     This pins the hazard Step 8 exists to avoid, so a future edit that
+     reintroduces the direct `None` fails here.
+  2. Build the same relationship **without** the key (the `props` conditional
+     from Step 8) and assert the edge is created and carries no `timestamp`
+     property.
+
+  Both go through the real `merge_relationship`, since no unit test can prove
+  this — it is a server-side semantic. Use a scratch node pair and delete both
+  nodes at the end of the test so the graph is left clean.
 
 **Verify**: `pytest -m unit tests/test_activity_cursor_null.py tests/test_activity_api_integration.py -q`
 → all pass; then with the stack up,
@@ -868,7 +1142,8 @@ a deleted plan leaves the stale doc as the only record. Update:
 - **New** (producer files): one ERROR-on-missing test per site family, plus the
   dateless-entity negative tests.
 - **Integration** (`tests/test_activity_null_event_time.py`, live stack): NULL
-  dedup via `ActivityWriter`; a `None` relationship property accepted by Neo4j.
+  dedup via `ActivityWriter`; a direct `None` relationship property rejected by
+  Neo4j, and the omitted-key form accepted (both the Step 8 contract).
 - **Structural patterns**: `tests/test_activity_api_integration.py` (fake
   session + `_compiled_sql`), `tests/test_auth_integration.py` (live stack).
 - **Verification**: `pytest -m unit tests -q` → no regressions;
@@ -887,8 +1162,8 @@ Machine-checkable. ALL must hold:
 from api.api.activity.v1.service import _encode_cursor,_decode_cursor
 assert _decode_cursor(_encode_cursor(None, 7)) == (None, 7)
 print('ok')"` prints `ok`
-- [ ] `rtk proxy grep -rn "_EPOCH" src/` returns no matches
-- [ ] `rtk proxy grep -rn "epoch sentinel" src/` returns no matches
+- [ ] `rtk proxy grep -rn "_EPOCH" src/ --include="*.py"` returns no matches (the three definitions are gone **and** the seven github builders no longer import it)
+- [ ] `rtk proxy grep -rn "epoch sentinel" src/ --include="*.py"` returns no matches (the 18 docstring/log-string occurrences are rewritten)
 - [ ] `test ! -f src/common/activity_signal/timestamp_status.py` (the 076 enum module was NOT created)
 - [ ] `test ! -f src/common/activity_signal/sentinel.py` (no shared sentinel)
 - [ ] `rtk proxy grep -rn "datetime.now()" src/connectors/producers/github/map_github.py` returns no match
@@ -906,6 +1181,10 @@ print('ok')"` prints `ok`
 - [ ] `flake8` exits 0
 - [ ] `rtk proxy grep -rn 'nulls_not_distinct' src/api/db/models/activity_event.py src/api/alembic/versions/` shows matches in both
 - [ ] The dateless sites return `None` with **no** ERROR log (Jira Project/Person, Confluence Person `:396`, GitHub Team/Person)
+- [ ] No relationship passes a `None` property value to `merge_relationship`: the two sites in Step 8 (`build_issue_signal.py`, `build_pull_request_signal.py`) build their property dict conditionally and omit the `timestamp` key when it is falsy
+- [ ] The seven github builders no longer import `_EPOCH`
+  (`rtk proxy grep -rln "_EPOCH" src/connectors/producers/github/ --include="*.py"` lists no `build_*_signal.py`)
+- [ ] `rtk proxy grep -rn "_EPOCH" tests/ --include="*.py"` returns no matches (the four test files no longer import the deleted constant)
 - [ ] No files outside the in-scope list are modified (`git status`)
 - [ ] `plans/README.md` status row updated
 
@@ -933,9 +1212,22 @@ Stop and report back (do not improvise) if:
   adding the ERROR.
 - No single Sprint field is unconditionally present in `_sprint_event_time`
   (Step 6) — report rather than choosing one.
-- The Neo4j assertion in Step 16 fails, i.e. a `None` relationship property is
-  **not** absorbed by `MERGE` — that invalidates Step 8's design; report rather
-  than adding a guard.
+- You find a `properties={"timestamp": ...}` site other than the two named in
+  Step 8 whose value can become `None` and that Step 8 does not already make
+  conditional — list it rather than leaving the direct `None` in place. (The
+  Neo4j behaviour is settled: a null inline property raises, so omitting the key
+  is the fix, not a workaround.)
+- `mypy --no-incremental src/` reports an optional-`event_time` error at any
+  site **not** named in this plan — Steps 3b and 4b cover all five known cases
+  (`corpus.py`, `mock_data.py:371`, `mock_data.py:388`, `service.py:332`,
+  `activity_writer.py:139`). Run it **with `--no-incremental`**: an incremental
+  cache can hide a newly-broken file, and a stale cache reports a list that does
+  not match Step 4b's. Any other site means the list is not exhaustive — report
+  it rather than editing it.
+- After Step 9, `rtk proxy grep -rn "_EPOCH" src/ --include="*.py"` still returns
+  matches — the plan's list of ten files (three definitions + seven github
+  builders) is exhaustive as of writing, so a match means a file it does not name
+  holds one: list the file and line rather than deleting the constant anyway.
 - Making `event_time` optional breaks `_build_event` / `TimelineEvent`
   construction anywhere you did not expect — report the call site.
 - You find that the UI timeline *must* render `NULL`-time events rather than
@@ -966,8 +1258,15 @@ Stop and report back (do not improvise) if:
   is the UI "unknown date" bucket.
 - **Downgrade is lossy**: it fails if NULL rows exist, and it cannot restore the
   sentinel. Rollback means dropping unknown-date rows or backfilling them first.
+- **A relationship property must never be set to `None`.** Absence in Neo4j
+  edge properties is expressed by **omitting the key**, never by assigning
+  `None`: `merge_relationship` interpolates properties inline into
+  `MERGE ... {k: $k}`, and a null value there is a server error that fails the
+  whole signal to the DLQ. This is the one place where "store `NULL`" — the
+  rule everywhere else in this plan — does not apply.
 - **Reviewer should scrutinise**: that `NULLS LAST` (Step 11) and
   `NULLS NOT DISTINCT` (Step 1) are both present — either alone leaves a subtle
-  bug (reordering, or silent duplicates) that unit tests would not catch; and
-  that Step 4 was not skipped, since its failure mode is dropped signals rather
-  than an error.
+  bug (reordering, or silent duplicates) that unit tests would not catch; that
+  Step 4 was not skipped, since its failure mode is dropped signals rather
+  than an error; and that Step 8 omits the `timestamp` key rather than passing
+  `None`, since its failure mode is a DLQ'd signal.

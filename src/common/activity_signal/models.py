@@ -163,7 +163,7 @@ class InitiativeAttributes(BaseModel):
     summary: str
     priority: str
     status: str
-    created_at: str
+    created_at: Optional[str] = None
     project_id: Optional[str] = None
     updated_at: Optional[str] = None
     duedate: Optional[str] = None
@@ -183,7 +183,7 @@ class EpicAttributes(BaseModel):
     summary: str
     priority: str
     status: str
-    created_at: str
+    created_at: Optional[str] = None
     updated_at: Optional[str] = None
     start_date: Optional[str] = None
     due_date: Optional[str] = None
@@ -218,7 +218,7 @@ class IssueAttributes(BaseModel):
     priority: str
     status: str
     type: str
-    created_at: str
+    created_at: Optional[str] = None
     updated_at: Optional[str] = None
     story_points: Optional[float] = None
     assignee: Optional[str] = None
@@ -254,7 +254,7 @@ class CommitAttributes(BaseModel):
     sha: str
     message: str
     author: str
-    created_at: str
+    created_at: Optional[str] = None
     additions: Optional[int] = None
     deletions: Optional[int] = None
     files_changed: Optional[int] = None
@@ -272,7 +272,7 @@ class PullRequestAttributes(BaseModel):
     pull_request_number: int
     title: str
     state: str
-    created_at: str
+    created_at: Optional[str] = None
     user: str
     updated_at: Optional[str] = None
     merged_at: Optional[str] = None
@@ -359,7 +359,7 @@ class PageAttributes(BaseModel):
 
     entity_type: Literal["Page"] = Field(default="Page", exclude=True)
     title: str
-    created_at: str
+    created_at: Optional[str] = None
     last_updated_at: Optional[str] = None
     url: Optional[str] = None
     version: Optional[int] = None
@@ -374,7 +374,7 @@ class BlogpostAttributes(BaseModel):
 
     entity_type: Literal["Blogpost"] = Field(default="Blogpost", exclude=True)
     title: str
-    created_at: str
+    created_at: Optional[str] = None
     last_updated_at: Optional[str] = None
     url: Optional[str] = None
     version: Optional[int] = None
@@ -487,9 +487,12 @@ class ActivitySignal(BaseModel):
     connector_url: str = Field(
         ..., description="URL of the connector that produced this signal."
     )
-    event_time: datetime = Field(
-        ...,
-        description="Timestamp of the event in the source system (updated_at / created_at).",
+    event_time: Optional[datetime] = Field(
+        default=None,
+        description=(
+            "Timestamp of the event in the source system (updated_at / created_at). "
+            "None means the source supplied no usable timestamp."
+        ),
     )
     ingestion_time: Optional[datetime] = Field(
         default=None,

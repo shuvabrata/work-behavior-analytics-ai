@@ -7,7 +7,7 @@
 > in `plans/README.md` — unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat 304132ff..HEAD -- src/api/scripts/create_es_indexes.py tests/`
+> **Drift check (run first)**: `git diff --stat 304132ff..HEAD -- src/api/scripts/create_es_indexes.py tests/test_create_es_indexes.py`
 > If any in-scope file changed since this plan was written, compare the
 > "Current state" excerpts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -142,7 +142,6 @@ Create `tests/test_es_mapping_dates.py` with
 repo uses (code lives in `src/` but imports are top-level — `tests/test_es_index_coverage.py:28`
 does `from api.scripts.create_es_indexes import _index_name`, so import
 `from api.scripts.create_es_indexes import _SHARED_MAPPINGS`). Then assert:
-
 - Every property whose mapping `type` is `"date"` has `ignore_malformed` set to
   `True` — enumerate them from the mapping dict rather than hardcoding the list,
   so a newly-added date field is covered automatically.
@@ -151,19 +150,34 @@ does `from api.scripts.create_es_indexes import _index_name`, so import
   assertion is later relaxed).
 
 This is a pure data assertion on a module-level dict — no Elasticsearch client,
-no network, no live index.
+no network, no live index. `tests/test_create_es_indexes.py` is the existing
+exemplar for this style: it imports `_SHARED_MAPPINGS`, binds
+`_props = _SHARED_MAPPINGS["properties"]`, and asserts per field — see its
+`# --- _SHARED_MAPPINGS — date fields` section for the date-field pattern.
 
 **Verify**: `pytest -m unit tests/test_es_mapping_dates.py -q` → all pass
 
 ### Step 4 (operator-only, do not run unattended): apply to live indices
 
 The `_mapping` update touches a running cluster and is therefore **not** part of
-the executor's automated steps. Record it here for the operator:
+the executor's automated steps. Record it here for the operator.
+
+For **each** index in `MANAGED_INDEXES`, apply the amended property, then
+confirm it took effect:
 
 ```bash
-# For each index in MANAGED_INDEXES — confirm the flag took effect.
+# Apply — add the flag in place. No reindex is required.
+curl -s -X PUT 'localhost:9200/<index>/_mapping' \
+  -H 'Content-Type: application/json' \
+  -d '{"properties":{"event_time":{"type":"date","ignore_malformed":true}}}'
+
+# Confirm.
 curl -s 'localhost:9200/<index>/_mapping' | grep -A2 '"event_time"'
 ```
+
+When the cluster has security enabled (`ELASTIC_PASSWORD` set — see
+`_build_client()` in the same script), prefix both with
+`-u elastic:$ELASTIC_PASSWORD`; without it the call returns 401.
 
 Do **not** run this yourself; note in your completion report that it is pending
 for the operator, listing the indices that need it.
@@ -174,8 +188,9 @@ for the operator, listing the indices that need it.
   - All `date`-typed properties in `_SHARED_MAPPINGS` carry `ignore_malformed`.
   - `event_time` is `date` with `ignore_malformed` (the named regression).
 - **Structural pattern**: plain module-level asserts over an imported constant;
-  no fixtures. See `tests/test_es_index_coverage.py` for how this repo tests ES
-  mapping metadata without a live cluster.
+  no fixtures. See `tests/test_create_es_indexes.py` — it binds
+  `_props = _SHARED_MAPPINGS["properties"]` and asserts per field, and its
+  `# --- _SHARED_MAPPINGS — date fields` section is the date-field pattern.
 - **Verification**: `pytest -m unit tests/test_es_mapping_dates.py -q` → all pass.
 
 ## Done criteria

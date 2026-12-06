@@ -10,7 +10,7 @@ with all relationships, including comment-derived edges.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from common.logger import logger
@@ -21,11 +21,14 @@ from common.activity_signal.models import (
     Relationship,
     RelationshipTarget,
 )
+from common.activity_signal.timestamps import (
+    parse_source_timestamp,
+    resolve_expected_timestamp,
+)
 
 from connectors.producers.github.constants import (
     _SOURCE,
     _VERSION,
-    _EPOCH,
     _connector_url,
     _truncate,
 )
@@ -75,7 +78,7 @@ def build_issue_signal(
         issue_id = f"{repo_full_name}#{number}"
         reporter_login = issue_data.get("reporter") or "unknown"
 
-        # Event time — from updated_at, fallback to created_at, fallback to epoch
+        # Event time — from updated_at, fallback to created_at, else None
         raw_updated = issue_data.get("updated_at")
         raw_created = issue_data.get("created_at")
         event_time = _parse_event_time(raw_updated, raw_created, issue_id=issue_id)
@@ -93,7 +96,7 @@ def build_issue_signal(
             priority=issue_data.get("priority", "None"),
             status=issue_data.get("status", "open"),
             type=issue_data.get("type", "Issue"),
-            created_at=issue_data.get("created_at", ""),
+            created_at=issue_data.get("created_at") or None,
             updated_at=issue_data.get("updated_at"),
             story_points=None,
             assignee=issue_data.get("assignee"),
@@ -213,6 +216,10 @@ def build_issue_signal(
             comment_login = comment.get("login")
             if not comment_login:
                 continue
+            comment_ts = comment.get("timestamp")
+            comment_props: Dict[str, Any] = (
+                {"timestamp": comment_ts} if comment_ts else {}
+            )
             rels.append(
                 Relationship(
                     type="COMMENTED_ON",
@@ -222,9 +229,7 @@ def build_issue_signal(
                         entity_type="Person",
                         id=comment_login,
                     ),
-                    properties={
-                        "timestamp": comment.get("timestamp"),
-                    },
+                    properties=comment_props,
                 )
             )
 
@@ -259,7 +264,7 @@ def _parse_event_time(
     updated_at: Optional[str],
     created_at: Optional[str],
     issue_id: str = "",
-) -> datetime:
+) -> Optional[datetime]:
     """Parse the event time from ``updated_at`` (preferred) or ``created_at``.
 
     Args:
@@ -268,18 +273,16 @@ def _parse_event_time(
         issue_id: Human-readable issue identifier for the warning message.
 
     Returns:
-        UTC-aware datetime, or the epoch sentinel (with a warning) when
-        neither timestamp is usable.
+        UTC-aware datetime, or ``None`` when neither timestamp is usable.
+        ``updated_at`` is expected to always be present, so its absence logs
+        at ERROR.
     """
-    raw = updated_at or created_at
-    if raw:
-        try:
-            ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-            return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-        except (ValueError, TypeError):
-            pass
-    logger.warning(
-        f"Issue {issue_id!r} has no valid timestamp (updated_at={updated_at!r}, "
-        f"created_at={created_at!r}) — using epoch sentinel."
+    for raw in (updated_at, created_at):
+        parsed = parse_source_timestamp(raw)
+        if parsed is not None:
+            return parsed
+    return resolve_expected_timestamp(
+        updated_at,
+        entity_label=f"Issue {issue_id!r}",
+        field="updated_at",
     )
-    return _EPOCH

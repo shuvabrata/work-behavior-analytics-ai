@@ -35,6 +35,10 @@ from common.activity_signal.models import (
     RelationshipTarget,
     SpaceAttributes,
 )
+from common.activity_signal.timestamps import (
+    parse_source_timestamp,
+    resolve_expected_timestamp,
+)
 from common.logger import logger
 from common.messaging.rabbitmq import RabbitMQPublisher
 from connectors.producers.confluence.confluence_config import (
@@ -62,7 +66,6 @@ from connectors.producers.github.retry_with_backoff import WbaRetryTimeoutError
 
 _SOURCE = "confluence"
 _VERSION = "1.0"
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 
@@ -178,7 +181,7 @@ def _content_title(content: Dict[str, Any]) -> Optional[str]:
     return str(raw) if raw is not None and str(raw).strip() else None
 
 
-def _content_created_at(content: Dict[str, Any]) -> str:
+def _content_created_at(content: Dict[str, Any]) -> Optional[str]:
     result = _first_string(
         content, [("history", "createdDate"), ("createdAt",), ("version", "createdAt")]
     )
@@ -186,16 +189,15 @@ def _content_created_at(content: Dict[str, Any]) -> str:
         return result
     content_id = _content_id(content) or "unknown"
     logger.warning(
-        f"No created_at found for content id={content_id!r} — leaving created_at unset."
+        f"No created_at found for content id={content_id!r} — setting created_at to None."
     )
-    return ""
+    return None
 
 
-def _content_last_updated_at(content: Dict[str, Any]) -> str:
+def _content_last_updated_at(content: Dict[str, Any]) -> Optional[str]:
     return (
         _first_string(content, [("version", "when"), ("updatedAt",), ("version", "createdAt")])
         or _content_created_at(content)
-        or ""
     )
 
 
@@ -213,25 +215,25 @@ def _content_version(content: Dict[str, Any]) -> Optional[int]:
     return None
 
 
-def _content_event_time(content: Dict[str, Any]) -> datetime:
+def _content_event_time(content: Dict[str, Any]) -> Optional[datetime]:
     candidates = [
         _first_string(content, [("version", "when")]),
         _first_string(content, [("history", "createdDate")]),
         _first_string(content, [("updatedAt",)]),
     ]
     for candidate in candidates:
-        parsed = _parse_datetime(candidate)
-        if parsed:
+        parsed = parse_source_timestamp(candidate)
+        if parsed is not None:
             return parsed
     content_id = _content_id(content) or "unknown"
-    logger.warning(
-        f"No event timestamp found for content id={content_id!r} "
-        f"(version.when, history.createdDate, updatedAt all absent) — using epoch sentinel."
+    return resolve_expected_timestamp(
+        candidates[0],
+        entity_label=f"Content id={content_id!r}",
+        field="version.when",
     )
-    return _EPOCH
 
 
-def _space_event_time(space: Dict[str, Any]) -> datetime:
+def _space_event_time(space: Dict[str, Any]) -> Optional[datetime]:
     candidates = [
         _first_string(space, [("updatedAt",)]),
         _first_string(space, [("lastModificationDate",)]),
@@ -239,15 +241,15 @@ def _space_event_time(space: Dict[str, Any]) -> datetime:
         _first_string(space, [("creationDate",)]),
     ]
     for candidate in candidates:
-        parsed = _parse_datetime(candidate)
-        if parsed:
+        parsed = parse_source_timestamp(candidate)
+        if parsed is not None:
             return parsed
     space_key = space.get("key", "unknown")
-    logger.warning(
-        f"No event timestamp found for Space key={space_key!r} "
-        f"(updatedAt, lastModificationDate, createdAt, creationDate all absent) — using epoch sentinel."
+    return resolve_expected_timestamp(
+        candidates[0],
+        entity_label=f"Space key={space_key!r}",
+        field="updatedAt",
     )
-    return _EPOCH
 
 
 def _space_key_from_content(content: Dict[str, Any]) -> Optional[str]:
@@ -295,31 +297,32 @@ def _comment_status(comment: Dict[str, Any]) -> str:
     return "open"
 
 
-def _comment_timestamp(comment: Dict[str, Any]) -> datetime:
+def _comment_timestamp(comment: Dict[str, Any]) -> Optional[datetime]:
     candidates = [
         _first_string(comment, [("version", "when")]),
         _first_string(comment, [("history", "createdDate")]),
         _first_string(comment, [("createdAt",)]),
     ]
     for candidate in candidates:
-        parsed = _parse_datetime(candidate)
-        if parsed:
+        parsed = parse_source_timestamp(candidate)
+        if parsed is not None:
             return parsed
     comment_id = comment.get("id", "unknown")
-    logger.warning(
-        f"No timestamp found for comment id={comment_id!r} — using epoch sentinel."
+    return resolve_expected_timestamp(
+        candidates[0],
+        entity_label=f"Comment id={comment_id!r}",
+        field="version.when",
     )
-    return _EPOCH
 
 
-def _edge_timestamp_properties(when: datetime, **extra: Any) -> Dict[str, Any]:
-    """Relationship properties carrying *when*, or just *extra* for a sentinel.
+def _edge_timestamp_properties(when: Optional[datetime], **extra: Any) -> Dict[str, Any]:
+    """Relationship properties carrying *when*, or just *extra* when absent.
 
-    Omitting the key keeps the epoch out of the downstream first/last
-    interaction aggregation, which compares these values.
+    Omitting the key for a missing time keeps it out of the downstream
+    first/last interaction aggregation, which compares these values.
     """
     props: Dict[str, Any] = dict(extra)
-    if when != _EPOCH:
+    if when is not None:
         props["timestamp"] = when.isoformat()
     return props
 
@@ -393,7 +396,7 @@ def build_person_signal(
             id=account_id,
             source_config=confluence_url,
             connector_url=_connector_url(),
-            event_time=_EPOCH,  # Confluence user API provides no creation/modification timestamp
+            event_time=None,  # Confluence user API provides no creation/modification timestamp
             version=_VERSION,
             attributes=attrs,
         )

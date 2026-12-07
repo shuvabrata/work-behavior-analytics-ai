@@ -20,6 +20,11 @@
 - **Depends on**: PR #424 / branch `feature/readme_redo` (the reworked docs)
 - **Category**: documentation / demo media
 - **Planned at**: commit `edfa0e57`, 2026-12-07
+- **Progress**: Step 1 done (committed `6aa27354`). Step 2 done — 10 of 11
+  screenshots re-shot on the sim org (`image-1` deferred to Step 4), plus two
+  captures added beyond the original plan: `image-4a.png` (collaboration edge
+  explanation) and `image-10.png` (Graph Styling, not `/app/settings/runtime`).
+  Steps 3–6 outstanding.
 
 ## Why this matters
 

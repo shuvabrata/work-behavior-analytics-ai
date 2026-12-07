@@ -5,25 +5,28 @@ Screenshots and demo clips for Work Behavior Analytics. The README shows a curat
 ## Demo clips
 
 #### Graph explorer — catalog query to graph, then free exploration
-<video src="videos/graph-explorer.mp4" controls></video>
+[![Graph explorer](images/image-3.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/graph-explorer.mp4)
+
+#### Org collaboration network — communities, hubs, and cross-team bridges
+[![Org collaboration network](images/image-4.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/collaboration-network.mp4)
 
 #### Ego network — scoring options, edge selection, and the activity behind a score
-<video src="videos/ego-network.mp4" controls></video>
+[![Ego network](images/image-5.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/ego-network.mp4)
 
 #### Activity timeline — the chronological history of people and objects
-<video src="videos/timeline.mp4" controls></video>
+[![Activity timeline](images/image-9.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/timeline.mp4)
 
 #### AI chat — asking a question and getting an answer from the graph
-<video src="videos/chat.mp4" controls></video>
+[![AI chat](images/image-2.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/chat.mp4)
 
 #### Search — finding people, issues, and repositories
-<video src="videos/search.mp4" controls></video>
+[![Search](images/image-8.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/search.mp4)
 
 #### Connectors — the library of supported sources and their configuration
-<video src="videos/connectors.mp4" controls></video>
+[![Connectors](images/image-1.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/connectors.mp4)
 
 #### Settings — runtime settings and developer settings
-<video src="videos/settings.mp4" controls></video>
+[![Settings](images/image-10.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/settings.mp4)
 
 ## Screenshots
 

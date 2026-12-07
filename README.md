@@ -8,7 +8,7 @@
 
 It surfaces patterns; it does not grade teams. There are no red / amber / green health scores and no judgments about the quality of a design or a decision — the framework presents what the data shows and leaves the interpretation to you.
 
-<video src="videos/graph-explorer.mp4" controls></video>
+[![Graph explorer — a catalog query rendered as a graph, then explored freely](images/image-3.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/graph-explorer.mp4)
 
 ## What it answers
 
@@ -47,7 +47,7 @@ Built for engineering leaders, program managers, and engineering management.
 
 **Stack:** Python · FastAPI · Dash · Neo4j · PostgreSQL · RabbitMQ · Elasticsearch · Keycloak — all self-hosted via Docker Compose.
 
-<video src="videos/ego-network.mp4" controls></video>
+[![Ego network — scoring options, edge selection, and the activity behind a score](images/image-5.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/ego-network.mp4)
 
 ## Screenshots
 

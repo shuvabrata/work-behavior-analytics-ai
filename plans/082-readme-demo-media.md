@@ -128,7 +128,7 @@ screenshots are dark. Record in dark; do not toggle the theme.
 | AI chat | `/app/chat` | (typed in-page) |
 | Search | `/app/search` | (typed in-page) |
 | Connectors | `/app/connectors` | `/app/connectors/<type>` for the detail page |
-| Settings | `/app/settings` | `/app/settings/runtime` |
+| Settings | `/app/settings` | `/app/settings/graph-styling` |
 
 The deep-link contracts are defined in `src/domain/person_network_url.py`
 (`person`, `max_collaborators`) and `docs/design/activity-timeline-design.md` §6
@@ -166,8 +166,7 @@ the same change as the media, but can be prepared first.
 | `connectors` | `images/image-1.png` |
 | `settings` | `images/image-10.png` (new — see Step 2) |
 
-Note: the timeline and settings pages have **no existing screenshot**. The branch's
-`images/` set covers graph, ego, org, catalog, editor, chat, connectors, search —
+Note: the timeline and settings pages have **no existing screenshot**. The branch's`images/` set covers graph, ego, org, catalog, editor, chat, connectors, search —
 not timeline or settings. Re-shoot those two beyond the existing eight, as
 `image-9.png` and `image-10.png`.
 
@@ -204,14 +203,20 @@ recording anything — do not let it appear in a clip.
 | `images/image-2.png` | `/app/chat` | a completed exchange |
 | `images/image-3.png` | `/app/graph` | a graph-view catalog result |
 | `images/image-4.png` | `/app/collaboration` | org network, communities visible |
+| `images/image-4a.png` (new) | `/app/collaboration` | an edge selected with the **"Why this collaboration weight?"** explain modal open — shows the per-layer score breakdown |
 | `images/image-5.png` | `/app/collaboration/person?person=confluence::Person::8333ccf7fdeb9edc94012acc` | Ben Zhang ego |
 | `images/image-6.png` | `/app/catalog` | catalog listing |
 | `images/image-7.png` | `/app/catalog/<query>` | query editor |
 | `images/image-8.png` | `/app/search` | results for `scheduler` |
 | `images/image-9.png` (new) | `/app/timeline?wba_ids=jira::Person::67b8176b4f61355f207c0758` | timeline lanes |
-| `images/image-10.png` (new) | `/app/settings/runtime` | runtime settings |
+| `images/image-10.png` (new) | `/app/settings/graph-styling` | graph-styling node-type grid with colour swatches (Settings → Graph Styling) |
 
-**Verification:** `ls -la images/` shows ten files, all with a capture date of today.
+`image-4a.png` documents the **explain affordance** (`src/ui/components/collaboration_explain.py`,
+`GET /api/v1/graph/collaboration-network/explain`) — the feature that makes a
+collaboration weight auditable. It is a screenshot only, with no corresponding
+clip, and it sits directly under `image-4.png` in both README and GALLERY.
+
+**Verification:** `ls -la images/` shows eleven files, all with a capture date of today.
 
 ## Step 3 — Record the seven sim-stack clips (operator)
 
@@ -265,11 +270,11 @@ the beats, stop. 20–40s each, **mic off**.
 2. Search `scheduler` (matches Confluence pages such as `"scheduler — design and operation"` and Platform vocabulary — verified present).
 3. Show the result cards across entity types; apply a source filter (GitHub/Jira/Confluence); page through results.
 
-### 3g. `settings` — runtime and developer settings
+### 3g. `settings` — developer settings, graph styling
 
-1. Open `/app/settings/runtime`. Show a settings group.
-2. Open `/app/settings` → **Graph Styling** to show theme cards (dark/light).
-3. **Do not change and save a value** — runtime settings write to the real DB.
+1. Open `/app/settings` → show the hub cards (Runtime Settings, Graph Styling, User Management).
+2. Open `/app/settings/graph-styling` and show the Dark | Light tabs and the node-type colour grid.
+3. **Do not change and save a value** — runtime settings and themes write to the real DB.
 
 **Verification:** eight-ish MP4s in `~/Videos/Captures`, each 20–40s, correct
 bookend content, no mic track.

@@ -36,7 +36,7 @@ User-written text is scanned transiently, in memory, only to extract references 
 - **Connectors** — GitHub, Jira, and Confluence out of the box. The framework emits a single `ActivitySignal` contract, so a new source is added by writing one producer, not by forking.
 - **Graph exploration & query editor** — traverse the work graph interactively, and run or edit Cypher-backed queries against it.
 - **Query catalog** — 140+ out-of-the-box analytics across 9 namespaces, each one customizable.
-- **Collaboration network** — org-wide community and hub detection that maps who works with whom.
+- **Collaboration network** — org-wide community and hub detection that maps who works with whom. Every edge can be explained: the "Why this collaboration weight?" breakdown shows the layers and artifacts behind it.
 - **Ego network** — a single person's collaboration, with per-tie scores that explain the activity behind each relationship.
 - **Activity timeline** — the chronological history of people and objects across all connected tools.
 - **Search** — fast lookup across the graph, backed by Elasticsearch.
@@ -53,6 +53,9 @@ Built for engineering leaders, program managers, and engineering management.
 
 #### Org-wide collaboration network
 ![Org collaboration network](images/image-4.png)
+
+#### Collaboration edge explanation
+![Collaboration edge explanation](images/image-4a.png)
 
 #### Per-person ego network
 ![Per-person ego network](images/image-5.png)

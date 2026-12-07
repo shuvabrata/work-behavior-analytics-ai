@@ -33,6 +33,9 @@ Screenshots and demo clips for Work Behavior Analytics. The README shows a curat
 #### Org-wide collaboration network
 ![Org collaboration network](images/image-4.png)
 
+#### Collaboration edge explanation — why one relationship weighs what it does
+![Collaboration edge explanation](images/image-4a.png)
+
 #### Per-person ego network
 ![Per-person ego network](images/image-5.png)
 

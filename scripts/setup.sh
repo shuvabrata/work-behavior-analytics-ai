@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# setup.sh — First-time setup wizard for Work Behavior Analytics AI
+# setup.sh — First-time setup wizard for Work Behavior Analytics
 #
 # Usage:
 #   ./setup.sh        Interactive guided wizard
@@ -51,7 +51,7 @@ usage() {
     cat <<EOF
 Usage: $0
 
-First-time setup wizard for Work Behavior Analytics AI.
+First-time setup wizard for Work Behavior Analytics.
 Creates a working .env from .env.example and optionally starts the app.
 
 Every prompt accepts a value or Enter to accept the suggested default.
@@ -60,7 +60,7 @@ EOF
 }
 
 # ── Prerequisite checks ─────────────────────────────────────────────────────
-heading "Work Behavior Analytics AI — Setup"
+heading "Work Behavior Analytics — Setup"
 
 if ! command -v docker &>/dev/null; then
     error "Docker is not installed or not on PATH."

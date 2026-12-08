@@ -48,7 +48,7 @@ def create_dash_app() -> dash.Dash:
         ],
         suppress_callback_exceptions=True  # Required for multi-page apps
     )
-    app.title = "Work Behavior Analytics AI"
+    app.title = "Work Behavior Analytics"
 
     # Sidebar using Bootstrap Nav - Executive Dashboard style
     sidebar = dbc.Nav(

@@ -1,6 +1,6 @@
 # Custom LLM Provider Development Guide
 
-This guide explains how to implement a custom LLM provider for the Work Behavior Analytics AI system. A custom provider lets you plug in any LLM backend — a local model, a self-hosted API, an enterprise gateway, or a third-party service — without modifying core application code.
+This guide explains how to implement a custom LLM provider for the Work Behavior Analytics system. A custom provider lets you plug in any LLM backend — a local model, a self-hosted API, an enterprise gateway, or a third-party service — without modifying core application code.
 
 ---
 

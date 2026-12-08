@@ -1,4 +1,4 @@
-# Work Behavior Analytics AI - Install Guide
+# Work Behavior Analytics - Install Guide
 
 ## Prerequisites
 

@@ -1,68 +1,117 @@
-```
- __        ______    _              _    ___ 
- \ \      / / __ )  / \            / \  |_ _|
-  \ \ /\ / /|  _ \ / _ \          / _ \  | | 
-   \ V  V / | |_) / ___ \        / ___ \ | | 
-    \_/\_/  |____/_/   \_\      /_/   \_\___|
-                                             
-```
+# Work Behavior Analytics
 
-# Work Behavior Analytics AI
+![PR Checks](https://github.com/shuvabrata/work-behavior-analytics-ai/actions/workflows/pr_checks.yml/badge.svg)
+![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)
+![Python 3.14](https://img.shields.io/badge/python-3.14-blue.svg)
 
-**Work Behavior Analytics AI** is an AI-powered assistant designed to help senior tech leaders execute large cross-functional projects by making objective, data-driven decisions. 
+**Work Behavior Analytics (WBA) is an open-source, self-hosted framework that turns employee activity metadata from your existing engineering tools into a clear picture of how your organization actually works.** Traditional metrics track outcomes — velocity, status, completion. WBA reveals the behavior behind them: who collaborates with whom, where work concentrates, and where plans and employee activity diverge. No source code, no document content: only *who did what, when, and where.*
 
-The system analyzes project data from various enterprise productivity tools (such as GitHub, Jira, and Confluence) and provides actionable insights through a natural language chat interface and interactive graph vizualizations. By analyzing project inputs and tracking incremental outputs, the tool helps remove human biases and highlights project trajectories, potential risks, and immediate priorities.
+It surfaces patterns; it does not grade teams. There are no red / amber / green health scores and no judgments about the quality of a design or a decision — the framework presents what the data shows and leaves the interpretation to you.
 
-## Key Features
+[![Graph explorer — a catalog query rendered as a graph, then explored freely](images/image-3.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/graph-explorer.mp4)
 
-* **AI Chat Interface**: A conversational interface powered by LLMs (OpenAI or custom) augmented with project context via LangChain.
-* **Employee Relationship Graph**: Uses Neo4j to model relationships between employees based on collaboration patterns (commits, PR reviews, Jira tickets, etc.).
-* **Objective Insights**: Answers tactical questions about team performance, code hotspots, project health, and resource allocation.
-* **Privacy-First & Self-Hosted**: Designed as a run-anywhere, self-hosted Dockerized solution, ensuring that sensitive organizational data remains within your local trust boundary.
-* **Executive Dashboard UI**: A professional, refined web interface built with Dash for exploring project progress, settings, and visualizing interactive data graphs.
+## What it answers
+
+- **Who works with whom?** — the de-facto teams and "glue people" that day-to-day collaboration reveals.
+- **Where is work concentrating or piling up?** — hotspots, churn, aging issues, long-lived pull requests.
+- **Who are the key contributors and knowledge owners?** — where expertise sits, and where it is single-threaded.
+- **Is planned work landing?** — the gaps between what was planned, what was built, and what was documented.
+- **What does a person's collaboration look like?** — one person's network, the strength of each tie, and the activity behind it.
+- **Can I ask my own question of the data?** — explore the graph directly, or write your own query.
+
+## What it does not read
+
+The framework collects **activity signals** — the metadata that describes a interaction with a tool — and never the content of the work itself.
+
+- **Source code** — a file is recorded as a path, language, and change counts, never its bytes.
+- **Document bodies** — Confluence page content is not read or stored.
+- **Issue, ticket, and pull request descriptions** — not stored.
+- **Comment and message text** — not stored.
+- **Email, chat, and file contents** — out of scope entirely.
+
+User-written text is scanned transiently, in memory, only to extract references such as mentions, ticket IDs, and cross-links; the text itself is discarded. What is stored is who did what, when, and where.
+
+## Features
+
+- **Connectors** — GitHub, Jira, and Confluence out of the box. The framework emits a single `ActivitySignal` contract, so a new source is added by writing one producer, not by forking.
+- **Graph exploration & query editor** — traverse the work graph interactively, and run or edit Cypher-backed queries against it.
+- **Query catalog** — 140+ out-of-the-box analytics across 9 namespaces, each one customizable.
+- **Collaboration network** — org-wide community and hub detection that maps who works with whom. Every edge can be explained: the "Why this collaboration weight?" breakdown shows the layers and artifacts behind it.
+- **Ego network** — a single person's collaboration, with per-tie scores that explain the activity behind each relationship.
+- **Activity timeline** — the chronological history of people and objects across all connected tools.
+- **Search** — fast lookup across the graph, backed by Elasticsearch.
+- **MCP interface** *(planned)* — expose the same graph to external AI agents and tools over MCP, as an alternative to the in-app interface.
+- **AI chat** — a conversational interface for the same graph, if you would rather ask a question than click through it.
+
+Built for engineering leaders, program managers, and engineering management.
+
+**Stack:** Python · FastAPI · Dash · Neo4j · PostgreSQL · RabbitMQ · Elasticsearch · Keycloak — all self-hosted via Docker Compose.
+
+[![Ego network — scoring options, edge selection, and the activity behind a score](images/image-5.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/ego-network.mp4)
 
 ## Screenshots
-#### Interactive Graph Visualization
-![alt text](images/image-3.png)
 
-#### Interactive collaboration network
-![alt text](images/image-4.png)
+#### Org-wide collaboration network
+![Org collaboration network](images/image-4.png)
 
-#### Per Person Ego network
-![alt text](images/image-5.png)
+#### Collaboration edge explanation
+![Collaboration edge explanation](images/image-4a.png)
 
-#### Connectors support to get meaningful data
-![alt text](images/image-1.png)
+#### Per-person ego network
+![Per-person ego network](images/image-5.png)
 
-#### Pre-built Query Catalog (100+ OOTB queries)
-![alt text](images/image-6.png)
+#### Graph traversal
+![Graph traversal](images/image-3.png)
 
-#### Fully customizable Query Editor
-![alt text](images/image-7.png)
+#### Pre-built query catalog
+![Query catalog](images/image-6.png)
 
 #### AI chat interface
-![alt text](images/image-2.png)
+![AI chat interface](images/image-2.png)
 
-#### ElasticSearch backed seach engine
-![alt text](images/image-8.png)
+More screenshots and demo clips: [GALLERY.md](GALLERY.md).
 
-## Technology Stack
+## Analytics catalog
 
-* **Backend**: Python, FastAPI, PostgreSQL (asyncpg, SQLAlchemy, Alembic)
-* **Frontend**: Dash, dash-bootstrap-components, Dash Cytoscape (for graph visualization)
-* **AI / Analytics**: LangChain, user-configurable LLM backends (OpenAI or local)
-* **Graph Database**: Neo4j 
-* **Infrastructure**: Docker & Docker Compose
+The catalog ships **140+ ready-to-run queries across 9 namespaces** — GitHub, Jira, Confluence, Cross-Domain, Hall of Fame, Person, Person-to-Person, People & Identity, and Schema — plus a fully customizable editor and a user-defined namespace for your own queries.
 
-## Documentation Links
+Browse the full catalog: [queries_catalog/README.md](queries_catalog/README.md).
 
-- [Install Guide](INSTALL_GUIDE.md)
-- [Developer Quick Start Guide](DEVELOPER_QUICK_START.md)
-- [High Level Design](docs/design/high-level-design.md)
-- [Activity Signal Spec](docs/design/spec-activity-signal.md)
-- [Frontend Design](docs/design/frontend-design-skill.md)
-- [AI Agent Design](docs/design/ai_agent_design_workflow.md)
-- [Cosumer Development Guide](docs/design/consumer-development-guide.md)
-- [Graph Dn Design](docs/design/graph-db-high-level-design.md)
-- [Graph Relationship Design](docs/design/RELATIONSHIPS_DESIGN.md)
-- [Index Strategy](docs/design/INDEX_STRATEGY.md)
+## Architecture
+
+The system ingests activity from source tools through producers into a message queue, upserts it into a graph database through a long-running consumer, and serves analytics over an API to a Dash UI. For the full design, see [docs/design/high-level-design.md](docs/design/high-level-design.md).
+
+## Getting started
+
+Two guides cover everything:
+
+- [INSTALL_GUIDE.md](INSTALL_GUIDE.md) — run the full stack with Docker Compose.
+- [DEVELOPER_QUICK_START.md](DEVELOPER_QUICK_START.md) — set up a development environment.
+
+## Extending it
+
+- **Add a connector** — write a producer that emits the `ActivitySignal` contract. See [producer-development-guide.md](docs/design/producer-development-guide.md).
+- **Add a query** — add a query to the catalog or author one in the UI. See [queries_catalog/README.md](queries_catalog/README.md) and [query-catalog-editor-design.md](docs/design/query-catalog-editor-design.md).
+- **Extend the UI** — follow the design system and frontend skill. See [design-system.md](docs/design/design-system.md) and [frontend-design-skill.md](docs/design/frontend-design-skill.md).
+
+## Contributing
+
+Issues and pull requests are welcome. Every change must keep the suite green: `pytest -m unit tests`, `mypy src/`, `pylint src`, and `bandit`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the details, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for how we work together.
+
+## Documentation
+
+**Guides** — [Install](INSTALL_GUIDE.md) · [Developer quick start](DEVELOPER_QUICK_START.md) · [IAM admin](IAM_ADMIN_GUIDE.md) · [FAQ](FAQ.md)
+
+**For developers** — design documents, by area:
+
+| Area | Documents |
+|---|---|
+| Architecture & data model | [high-level-design.md](docs/design/high-level-design.md) · [graph-db-high-level-design.md](docs/design/graph-db-high-level-design.md) · [RELATIONSHIPS_DESIGN.md](docs/design/RELATIONSHIPS_DESIGN.md) · [INDEX_STRATEGY.md](docs/design/INDEX_STRATEGY.md) |
+| Ingestion pipeline | [spec-activity-signal.md](docs/design/spec-activity-signal.md) · [producer-development-guide.md](docs/design/producer-development-guide.md) · [consumer-development-guide.md](docs/design/consumer-development-guide.md) · [rabbitmq-design.md](docs/design/rabbitmq-design.md) · [github-api-optimization.md](docs/design/github-api-optimization.md) · [scan-scheduler-design.md](docs/design/scan-scheduler-design.md) |
+| Analytics & features | [collaboration-network-design.md](docs/design/collaboration-network-design.md) · [activity-timeline-design.md](docs/design/activity-timeline-design.md) · [query-catalog-editor-design.md](docs/design/query-catalog-editor-design.md) · [graph-themes-design.md](docs/design/graph-themes-design.md) · [ai_agent_design_workflow.md](docs/design/ai_agent_design_workflow.md) · [runtime-settings-design.md](docs/design/runtime-settings-design.md) |
+| UI | [design-system.md](docs/design/design-system.md) · [frontend-design-skill.md](docs/design/frontend-design-skill.md) |
+| Platform & security | [authn-authz-design.md](docs/design/authn-authz-design.md) · [nginx-tls-design.md](docs/design/nginx-tls-design.md) |
+
+## License
+
+[Apache 2.0](LICENSE).

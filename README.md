@@ -8,7 +8,7 @@
 
 It surfaces patterns; it does not grade teams. There are no red / amber / green health scores and no judgments about the quality of a design or a decision — the framework presents what the data shows and leaves the interpretation to you.
 
-[![Graph explorer — a catalog query rendered as a graph, then explored freely](images/graph-explorer.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/graph-explorer.mp4)
+https://github.com/user-attachments/assets/f4bc9dec-e276-4a2c-a616-69aff627c18c
 
 ## What it answers
 
@@ -47,35 +47,31 @@ Built for engineering leaders, program managers, and engineering management.
 
 **Stack:** Python · FastAPI · Dash · Neo4j · PostgreSQL · RabbitMQ · Elasticsearch · Keycloak — all self-hosted via Docker Compose.
 
-[![Ego network — scoring options, edge selection, and the activity behind a score](images/ego-network.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/ego-network.mp4)
+https://github.com/user-attachments/assets/23ae92cb-795d-4c7b-9aef-6303306ce3ae
+
+## Demo clips
+
+#### Org-wide collaboration network
+https://github.com/user-attachments/assets/b79c27d0-2486-423a-aed1-5cfb2c8e30f3
+
+#### Per-person ego network
+https://github.com/user-attachments/assets/23ae92cb-795d-4c7b-9aef-6303306ce3ae
+
+#### Graph traversal
+https://github.com/user-attachments/assets/f4bc9dec-e276-4a2c-a616-69aff627c18c
+
+#### AI chat interface
+https://github.com/user-attachments/assets/96152894-bb38-4932-8fc0-ba3347adb5b5
 
 ## Screenshots
 
-Each thumbnail links to its demo clip where one exists.
-
-#### Org-wide collaboration network
-[![Org-wide collaboration network](images/collaboration-network.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/collaboration-network.mp4)
-
 #### Collaboration edge explanation
-[![Collaboration edge explanation](images/collaboration-explain.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/collaboration-network.mp4)
-
-#### Per-person ego network
-[![Per-person ego network](images/ego-network.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/ego-network.mp4)
-
-#### Graph traversal
-[![Graph traversal](images/graph-explorer.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/graph-explorer.mp4)
+![Collaboration edge explanation](images/collaboration-explain.png)
 
 #### Pre-built query catalog
-[![Query catalog](images/query-catalog.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/query-editor.mp4)
+![Query catalog](images/query-catalog.png)
 
-#### AI chat interface
-
-https://github.com/user-attachments/assets/9f880004-878a-4bc7-868b-90f550bd4088
-
-<!-- The poster link below is kept as the control; compare it against the inline player above. -->
-[![AI chat interface](images/chat.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/chat.mp4)
-
-More screenshots and demo clips: [GALLERY.md](GALLERY.md).
+More demo clips and screenshots: [GALLERY.md](GALLERY.md).
 
 ## Analytics catalog
 
@@ -121,50 +117,5 @@ Issues and pull requests are welcome. Every change must keep the suite green: `p
 ## License
 
 [Apache 2.0](LICENSE).
-
-## TEMP — upload staging (removed once URLs are placed)
-
-<!--
-Drag all nine clips from Downloads\wba-inline\ onto the line below, then commit
-this branch. Order does not matter — each asset is matched to its clip by file
-size. This section is deleted once the URLs are placed.
--->
-
-
-
-https://github.com/user-attachments/assets/8dd7e415-7858-4861-802f-0aef3016d4ef
-
-
-
-https://github.com/user-attachments/assets/3408f73b-8c4f-456d-a4de-7dd60cfcc2d6
-
-
-
-https://github.com/user-attachments/assets/dd26eefe-9b8e-4070-8bde-0479b3d24085
-
-
-
-https://github.com/user-attachments/assets/8663ec4d-7823-4b05-873e-ebf96bd2d440
-
-
-
-https://github.com/user-attachments/assets/f4bc9dec-e276-4a2c-a616-69aff627c18c
-
-
-
-https://github.com/user-attachments/assets/23ae92cb-795d-4c7b-9aef-6303306ce3ae
-
-
-
-https://github.com/user-attachments/assets/dba6e583-9363-4147-88ce-21c58aa24b5a
-
-
-
-https://github.com/user-attachments/assets/b79c27d0-2486-423a-aed1-5cfb2c8e30f3
-
-
-
-https://github.com/user-attachments/assets/96152894-bb38-4932-8fc0-ba3347adb5b5
-
 
 

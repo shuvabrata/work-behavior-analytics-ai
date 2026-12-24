@@ -53,7 +53,7 @@ class RuntimeConfig(BaseModel):
 
     # ── AI / LLM ─────────────────────────────────────────────────────────
     LLM_PROVIDER: str = "openai"
-    LLM_MODEL: str = "gpt-5"
+    LLM_MODEL: str = "gpt-6-luna"
     MAX_TOKENS: int = Field(default=16000, ge=1000)
     GITHUB_MCP_ENABLED: StrictBool = False
     ATLASSIAN_MCP_ENABLED: StrictBool = False

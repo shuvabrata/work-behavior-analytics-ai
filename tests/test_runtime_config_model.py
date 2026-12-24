@@ -39,7 +39,7 @@ class TestRuntimeConfigDefaults:
             ("FF_NEO4J_USE_PROVIDER_PIPELINE", False),
             # ── AI / LLM ──────────────────────────────────────────────
             ("LLM_PROVIDER", "openai"),
-            ("LLM_MODEL", "gpt-5"),
+            ("LLM_MODEL", "gpt-6-luna"),
             ("MAX_TOKENS", 16000),
             ("GITHUB_MCP_ENABLED", False),
             ("ATLASSIAN_MCP_ENABLED", False),

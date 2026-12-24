@@ -22,6 +22,9 @@ Screenshots and demo clips for Work Behavior Analytics. The README shows a curat
 #### Search — finding people, issues, and repositories
 [![Search](images/image-8.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/search.mp4)
 
+#### Query editor — opening a catalog query, its views, and its parameters
+[![Query editor](images/image-7.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/query-editor.mp4)
+
 #### Connectors — the library of supported sources and their configuration
 [![Connectors](images/image-1.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/connectors.mp4)
 

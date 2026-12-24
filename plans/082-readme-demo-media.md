@@ -20,11 +20,40 @@
 - **Depends on**: PR #424 / branch `feature/readme_redo` (the reworked docs)
 - **Category**: documentation / demo media
 - **Planned at**: commit `edfa0e57`, 2026-12-07
-- **Progress**: Step 1 done (committed `6aa27354`). Step 2 done — 10 of 11
-  screenshots re-shot on the sim org (`image-1` deferred to Step 4), plus two
-  captures added beyond the original plan: `image-4a.png` (collaboration edge
-  explanation) and `image-10.png` (Graph Styling, not `/app/settings/runtime`).
-  Steps 3–6 outstanding.
+- **Last updated**: 2026-12-24 — Steps 1–5 complete. All 9 clips live on the `docs-media` release; every doc link resolves. Step 6 (commit) remains.
+
+### Progress tracker — read this first
+
+| Step | What it is | Owner | Status |
+|---|---|---|---|
+| 1 | Rewrite `<video>` embeds as poster links (text only) | agent | **DONE** — `6aa27354` |
+| 2 | Re-shoot the screenshots on the sim stack | operator | **DONE** — `f31fcf1b`, refreshed in `214f62a5` |
+| 3 | Record the sim-stack clips | operator | **DONE** — 8 MP4s in `~/wba-demo-clips/` (includes 3h `query-editor`, added after the fact) |
+| 4 | `image-1` + the `connectors` clip on the real stack | operator | **DONE** — `image-1.png` re-shot (`214f62a5`); `connectors.mp4` recorded (1.5 MB) |
+| 5 | `gh release create docs-media` + upload the 9 MP4s | agent | **DONE** — release created; 9 assets uploaded; all 9 asset URLs return 200 |
+| 6 | Commit the docs and images | agent | **NOT STARTED** — steps 1–2 already committed; `GALLERY.md` + `plans/` still uncommitted |
+
+**Do this next: Step 6** (commit `GALLERY.md`, `plans/082-readme-demo-media.md`, `plans/README.md`).
+
+**No longer a blocker:** the `docs-media` release now exists and every poster link
+resolves. Verified 2026-12-24 — all nine asset URLs return HTTP 200.
+
+### Deviations from the plan as written
+
+- `image-1.png` was re-shot **during Step 2's runs** on a real-connector stack
+  (it shows GitHub/Jira/Confluence *Configured* and both MCP servers connected),
+  not deferred to Step 4 as the Step 2 text below says.
+- `image-4a.png` was added — the "Why this collaboration weight?" explain modal.
+  It is a screenshot only; it has no clip.
+- `image-10.png` is the **Graph Styling** page (`/app/settings/graph-styling`),
+  not `/app/settings/runtime`.
+- `query-editor.mp4` (Step 3h) was **added after Step 3 was completed.** The docs
+  referenced the query editor only as a screenshot (`image-7.png`), never as a
+  clip, so the original 8-clip inventory did not include it. The clip is now in
+  `GALLERY.md`; the README keeps its two hero clips.
+- The product was renamed "Work Behavior Analytics AI" → "**Work Behavior
+  Analytics**" (`89a8878d`). The **repository** was not renamed, so the
+  `shuvabrata/work-behavior-analytics-ai` URLs in the docs remain correct.
 
 ## Why this matters
 
@@ -58,13 +87,13 @@ link that renders on GitHub.
 | Decision | Choice |
 |---|---|
 | Video hosting | GitHub Release assets on tag `docs-media`, linked from poster images |
-| Clip inventory | **8** clips — the 7 named in `GALLERY.md` plus `collaboration-network` |
+| Clip inventory | **9** clips — the 7 named in `GALLERY.md`, plus `collaboration-network`, plus `query-editor` (added after Step 3) |
 | Clip length / audio | 20–40 seconds each, **silent** (no narration, no mic) |
 | Theme | `executive-dark` (the app default and what existing shots show) |
 | Screenshots | All re-shot on the sim stack, **overwriting existing filenames** |
 | Poster images | The re-shot screenshot for each clip — no dedicated poster captures |
 | Corpus | The corpus **currently loaded** on `wba-sim` (not pinned/reproducible) |
-| Capture tool | Xbox Game Bar, "Record window" mode, 1920×1080 monitor, mic off |
+| Capture tool | **OBS Studio** (v33.0.3), Display Capture with **Capture Cursor**, MP4/x264 1920×1080 30fps, silent |
 | Connectors clip | Recorded on a **real-connector default stack with a full backfill**, last |
 | Upload | `gh release` CLI, `--clobber` for re-records |
 | Doc scope | Media, plus the `<video>`→poster-link edits the hosting choice forces |
@@ -153,7 +182,7 @@ not expect the page to write the URL back.
 - The two stacks would run simultaneously → stop; they publish the same host
   ports and must never overlap (see the header of `docker-compose.sim.yml`).
 
-## Step 1 — Rewrite the video embeds as poster links (agent)
+## Step 1 — Rewrite the video embeds as poster links (agent) — ✅ DONE (`6aa27354`)
 
 This is the one part an agent can do without the media existing. It must land in
 the same change as the media, but can be prepared first.
@@ -187,7 +216,7 @@ clips" section, and keep the README's two hero embeds (now as poster links).
 
 **Verification:** `grep -c "<video" README.md GALLERY.md` → 0 for both.
 
-## Step 2 — Re-shoot the screenshots on the sim stack (operator)
+## Step 2 — Re-shoot the screenshots on the sim stack (operator) — ✅ DONE (`f31fcf1b`, refreshed `214f62a5`)
 
 Record all stills against the **currently loaded** `wba-sim` corpus, dark theme,
 browser at 100% zoom, window ~1900px wide (matching existing image dimensions).
@@ -212,7 +241,7 @@ recording anything — do not let it appear in a clip.
 | `images/image-5.png` | `/app/collaboration/person?person=confluence::Person::8333ccf7fdeb9edc94012acc` | Ben Zhang ego |
 | `images/image-6.png` | `/app/catalog` | catalog listing |
 | `images/image-7.png` | `/app/catalog/<query>` | query editor |
-| `images/image-8.png` | `/app/search` | results for `scheduler` |
+| `images/image-8.png` | `/app/search` | results for `release` |
 | `images/image-9.png` (new) | `/app/timeline?wba_ids=jira::Person::67b8176b4f61355f207c0758` | timeline lanes |
 | `images/image-10.png` (new) | `/app/settings/graph-styling` | graph-styling node-type grid with colour swatches (Settings → Graph Styling) |
 
@@ -223,17 +252,45 @@ clip, and it sits directly under `image-4.png` in both README and GALLERY.
 
 **Verification:** `ls -la images/` shows eleven files, all with a capture date of today.
 
-## Step 3 — Record the seven sim-stack clips (operator)
+## Step 3 — Record the sim-stack clips (operator) — ✅ DONE (8 clips, incl. 3h `query-editor`)
 
 For each clip: open the deep link, let the page settle, start recording, perform
-the beats, stop. 20–40s each, **mic off**.
+the beats, stop. 20–40s each, **silent** (no mic, no desktop audio).
+
+**Recorder: OBS Studio** (installed, v33.0.3). Display Capture with **Capture
+Cursor** ticked; MP4, x264, 1920×1080, 30 fps.
+
+### Filenames — save each clip under exactly this name
+
+The doc links are `.../releases/download/docs-media/<slug>.mp4`, so the names are
+fixed. Save all nine into one folder outside the repo (e.g. `~/wba-demo-clips/`).
+
+| # | Save as | Clip |
+|---|---|---|
+| 1 | `graph-explorer.mp4` | 3a — graph explorer |
+| 2 | `ego-network.mp4` | 3b — per-person ego network |
+| 3 | `collaboration-network.mp4` | 3c — org collaboration network |
+| 4 | `timeline.mp4` | 3d — activity timeline |
+| 5 | `chat.mp4` | 3e — AI chat |
+| 6 | `search.mp4` | 3f — search |
+| 7 | `settings.mp4` | 3g — settings |
+| 8 | `connectors.mp4` | Step 4 — recorded on the real stack, **not** here |
+| 9 | `query-editor.mp4` | 3h — the query editor (added after Step 3; see below) |
+
+**Lowercase, hyphenated, no spaces.** `Graph Explorer.mp4`, `graph_explorer.mp4`
+and `graphexplorer.mp4` all fail to resolve even after upload. Only the nine
+names above are correct — the seventh (3g) and ninth (3h) are recorded here; the
+eighth (`connectors.mp4`) belongs to Step 4.
 
 ### 3a. `graph-explorer` — catalog query to graph, then free exploration
 
-1. Open `/app/catalog`. (Record from here.)
-2. Filter/scroll to **GitHub → Cross-Team Reviews** (`queries_catalog/github/cross_team_reviews.yaml`; `default_view: graph`, verified to return data on this corpus — `product-3` alone has 14 contributors across 410 files).
-3. Run it → the graph renders the author/reviewer/team structure.
+1. Open `/app/graph` (the sidebar's **Graph** item), then the **Catalog** tab in the right panel.
+2. In the Catalog tab, pick **GitHub → Cross-Team Reviews** (`queries_catalog/github/cross_team_reviews.yaml`; `default_view: graph`, verified to return data on this corpus — `product-3` alone has 14 contributors across 410 files).
+3. Set **Display as → Graph**, then **Run**. The graph renders in the canvas.
 4. Drag a node, use FIT, then click a node to show the details panel.
+
+> `/app/catalog` is the *catalog listing* page and has no graph canvas — the graph
+> renders only on `/app/graph`, via its right-panel Catalog tab.
 
 ### 3b. `ego-network` — scoring options, edge selection, the activity behind a score
 
@@ -256,9 +313,9 @@ the beats, stop. 20–40s each, **mic off**.
 3. Toggle **Scope** activity↔history.
 4. Hover an event card → the hover popup.
 
-> **Game Bar caveat:** the hover popup is a Dash portal rendered *outside* the page
-> subtree (`timeline-popup-portal`). Window-capture mode may miss it. If it does,
-> re-record this clip in **full-monitor** mode.
+> **Capture caveat:** the hover popup is a Dash portal rendered *outside* the page
+> subtree (`timeline-popup-portal`). A window-scoped capture may miss it; Display
+> Capture (the mode this plan specifies) records the whole screen, so it is safe.
 
 ### 3e. `chat` — a question answered from the graph
 
@@ -272,7 +329,10 @@ the beats, stop. 20–40s each, **mic off**.
 ### 3f. `search` — people, issues, repositories
 
 1. Open `/app/search`.
-2. Search `scheduler` (matches Confluence pages such as `"scheduler — design and operation"` and Platform vocabulary — verified present).
+2. Search `release` — it returns **three entity types in the top 10** (Person, Epic,
+   Issue), so the result cards show three different accent colours. Verified against
+   the live corpus; most other terms collapse to a single type (`scheduler`,
+   `platform`, `registry` all returned only Issues).
 3. Show the result cards across entity types; apply a source filter (GitHub/Jira/Confluence); page through results.
 
 ### 3g. `settings` — developer settings, graph styling
@@ -281,10 +341,21 @@ the beats, stop. 20–40s each, **mic off**.
 2. Open `/app/settings/graph-styling` and show the Dark | Light tabs and the node-type colour grid.
 3. **Do not change and save a value** — runtime settings and themes write to the real DB.
 
-**Verification:** eight-ish MP4s in `~/Videos/Captures`, each 20–40s, correct
-bookend content, no mic track.
+### 3h. `query-editor` — the customizable query editor *(added after Step 3)*
 
-## Step 4 — Re-shoot `image-1` and record `connectors` on the real stack (operator)
+1. Open `/app/catalog` (the catalog **listing** page), search a query, and click **Edit**.
+   - Or go directly to `/app/catalog/edit/<query-id>` (the slug table in Appendix A names usable ids).
+2. Show the metadata block (Name, Owner, Status, Summary, Tags) and the Description.
+3. Show the **Queries** section — the **Tabular** and **Graph** view tabs with their Cypher.
+4. Show the **Parameters** section, and the **Quick Test** / **View Test** affordances.
+5. **Do not click Save** — that writes to the catalog.
+
+Save as `query-editor.mp4`.
+
+**Verification:** eight MP4s recorded from this step's pages in the clips folder,
+each named exactly per the slug table above, 20–40s, no audio track.
+
+## Step 4 — Re-shoot `image-1` and record `connectors` on the real stack (operator) — ✅ DONE (`image-1.png` in `214f62a5`; `connectors.mp4` recorded)
 
 This is the one clip with a different prerequisite, done **last** so it does not
 disturb Step 3's sim corpus.
@@ -315,7 +386,7 @@ only and note the limitation in the PR — do not fake a scan result.
 > default project and would destroy the primary stack's volumes — use the `-f`
 > pair for the sim stack.
 
-## Step 5 — Publish the media (agent)
+## Step 5 — Publish the media (agent) — ✅ DONE (release `docs-media`; 9 assets; all URLs 200)
 
 **5a.** Create the release (if it does not exist):
 
@@ -326,18 +397,19 @@ gh release create docs-media \
   --latest=false
 ```
 
-**5b.** Upload the eight clips (re-records use `--clobber`):
+**5b.** Upload the nine clips (re-records use `--clobber`):
 
 ```bash
 gh release upload docs-media \
-  ~/Videos/Captures/graph-explorer.mp4 \
-  ~/Videos/Captures/ego-network.mp4 \
-  ~/Videos/Captures/collaboration-network.mp4 \
-  ~/Videos/Captures/timeline.mp4 \
-  ~/Videos/Captures/chat.mp4 \
-  ~/Videos/Captures/search.mp4 \
-  ~/Videos/Captures/connectors.mp4 \
-  ~/Videos/Captures/settings.mp4 \
+  ~/wba-demo-clips/graph-explorer.mp4 \
+  ~/wba-demo-clips/ego-network.mp4 \
+  ~/wba-demo-clips/collaboration-network.mp4 \
+  ~/wba-demo-clips/timeline.mp4 \
+  ~/wba-demo-clips/chat.mp4 \
+  ~/wba-demo-clips/search.mp4 \
+  ~/wba-demo-clips/connectors.mp4 \
+  ~/wba-demo-clips/settings.mp4 \
+  ~/wba-demo-clips/query-editor.mp4 \
   --clobber
 ```
 
@@ -346,7 +418,7 @@ Filenames must match the slugs exactly — the doc links are
 
 **Verification:** `gh release view docs-media` lists eight `.mp4` assets.
 
-## Step 6 — Commit (agent)
+## Step 6 — Commit (agent) — ⬜ NOT STARTED (steps 1–2 already committed; worktree clean)
 
 `images/` (ten files, overwritten/in-place), `README.md`, `GALLERY.md`. Commit
 message: plain imperative, e.g. `README demo media: re-shot screenshots and demo clips`.
@@ -359,8 +431,8 @@ Do **not** commit the MP4s to the repository — they live as release assets onl
 
 - `grep -c "<video" README.md GALLERY.md` → 0.
 - Every poster link in README/GALLERY resolves to an existing file under `images/`.
-- `gh release view docs-media` lists all eight MP4 assets.
-- `images/` contains ten screenshots, all re-shot on the sim org (no real-world names).
+- `gh release view docs-media` lists all nine MP4 assets.
+- `images/` contains eleven screenshots, all re-shot on the sim org (no real-world names).
 - No MP4 is committed to the repository.
 
 ## Appendix A — Casting sheet (from the live corpus)

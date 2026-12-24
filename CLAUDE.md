@@ -238,7 +238,7 @@ Some suites (e.g. connector validation) live in their own `tests/<suite>/` direc
 
 Loaded from `.env` (see `.env.example`) via `api.settings`. Key variables:
 
-**Core** — `DATABASE_URL` (required), `LLM_PROVIDER` (`openai`\|`custom`, default `openai`), `LLM_MODEL` (default `gpt-5`), `OPENAI_API_KEY`, `CUSTOM_API_TOKEN`, `CUSTOM_API_URL`, `MAX_TOKENS` (chat history limit, default `16000`).
+**Core** — `DATABASE_URL` (required), `LLM_PROVIDER` (`openai`\|`custom`, default `openai`), `LLM_MODEL` (default `gpt-6-luna`), `OPENAI_API_KEY`, `CUSTOM_API_TOKEN`, `CUSTOM_API_URL`, `MAX_TOKENS` (chat history limit, default `16000`).
 
 **Neo4j** — `NEO4J_AI_LOOKUP_ENABLED` (default `true` — controls AI agent lookups only; Neo4j is always required), `NEO4J_URI` (`bolt://localhost:7687`), `NEO4J_USERNAME`, `NEO4J_PASSWORD`, `FF_NEO4J_USE_PROVIDER_PIPELINE` (default `false`), `NEO4J_QUERY_TIMEOUT` (default `10`).
 

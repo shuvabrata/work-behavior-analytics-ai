@@ -291,11 +291,11 @@ info "Elasticsearch password (security is disabled in Docker Compose)"
 ES_PASS="$(prompt_for_value "Elasticsearch password (leave empty)" "$(resolve_mandatory "ELASTIC_PASSWORD" "")")"
 set_env_value "ELASTIC_PASSWORD" "$ES_PASS" "$ENV_FILE"
 
-# LLM model — defaults to gpt-5 in the app, but prompt so the user can
-# choose a different model (e.g. gpt-4o, gpt-4-turbo).
+# LLM model — defaults to gpt-6-luna in the app, but prompt so the user can
+# choose a different model (e.g. gpt-6.1-terra, gpt-6.2-sol).
 echo ""
 info "LLM model"
-LLM_MODEL_VAL="$(prompt_for_value "LLM model" "$(resolve_mandatory "LLM_MODEL" "gpt-5-mini")")"
+LLM_MODEL_VAL="$(prompt_for_value "LLM model" "$(resolve_mandatory "LLM_MODEL" "gpt-6-luna")")"
 set_env_value "LLM_MODEL" "$LLM_MODEL_VAL" "$ENV_FILE"
 
 # Generate the encryption key only if it is not already set (a re-run must

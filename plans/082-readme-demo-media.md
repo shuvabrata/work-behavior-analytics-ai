@@ -54,6 +54,23 @@ and the docs are committed on `feature/readme_redo`.
   name. The two screenshot-only images are `collaboration-explain.png` and
   `query-catalog.png`. References in `README.md`, `GALLERY.md` and this plan use
   the new names; earlier commits and their messages use the old ones.
+- **The clips moved from release assets to GitHub `user-attachments`.** The
+  plan's original hosting decision (release assets linked from poster-image
+  thumbnails) made every clip *download* rather than play: GitHub serves release
+  assets with `content-disposition: attachment`. GitHub renders an inline
+  `<video>` only for `https://github.com/user-attachments/assets/<uuid>`, so the
+  nine clips were re-uploaded there and the docs now embed bare player URLs. The
+  `docs-media` release still exists but is no longer referenced.
+- **Every clip was re-encoded** with its poster image prepended as a 1-second
+  opening frame, because a player's static state is its first frame and every
+  clip opened on the same page. `graph-explorer.mp4` and
+  `collaboration-network.mp4` also dropped to 24 fps (and CRF 25/27) to fit the
+  **per-file** 10 MB free-plan attachment limit; the other seven stayed at 30 fps
+  and CRF 22. All nine are now under 10,000,000 bytes.
+- **`collaboration-explain.png` and `query-catalog.png` stayed static images.** The
+  player model shows the clip's own first frame, not the entry's poster, so
+  linking them to a clip would have produced a duplicate player and a mislabeled
+  one. They remain screenshots in both files.
 - The product was renamed "Work Behavior Analytics AI" → "**Work Behavior
   Analytics**" (`89a8878d`). The **repository** was not renamed, so the
   `shuvabrata/work-behavior-analytics-ai` URLs in the docs remain correct.

@@ -8,7 +8,7 @@
 
 It surfaces patterns; it does not grade teams. There are no red / amber / green health scores and no judgments about the quality of a design or a decision — the framework presents what the data shows and leaves the interpretation to you.
 
-[![Graph explorer — a catalog query rendered as a graph, then explored freely](images/image-3.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/graph-explorer.mp4)
+[![Graph explorer — a catalog query rendered as a graph, then explored freely](images/graph-explorer.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/graph-explorer.mp4)
 
 ## What it answers
 
@@ -47,27 +47,29 @@ Built for engineering leaders, program managers, and engineering management.
 
 **Stack:** Python · FastAPI · Dash · Neo4j · PostgreSQL · RabbitMQ · Elasticsearch · Keycloak — all self-hosted via Docker Compose.
 
-[![Ego network — scoring options, edge selection, and the activity behind a score](images/image-5.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/ego-network.mp4)
+[![Ego network — scoring options, edge selection, and the activity behind a score](images/ego-network.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/ego-network.mp4)
 
 ## Screenshots
 
+Each thumbnail links to its demo clip where one exists.
+
 #### Org-wide collaboration network
-![Org collaboration network](images/image-4.png)
+[![Org-wide collaboration network](images/collaboration-network.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/collaboration-network.mp4)
 
 #### Collaboration edge explanation
-![Collaboration edge explanation](images/image-4a.png)
+[![Collaboration edge explanation](images/collaboration-explain.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/collaboration-network.mp4)
 
 #### Per-person ego network
-![Per-person ego network](images/image-5.png)
+[![Per-person ego network](images/ego-network.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/ego-network.mp4)
 
 #### Graph traversal
-![Graph traversal](images/image-3.png)
+[![Graph traversal](images/graph-explorer.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/graph-explorer.mp4)
 
 #### Pre-built query catalog
-![Query catalog](images/image-6.png)
+[![Query catalog](images/query-catalog.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/query-editor.mp4)
 
 #### AI chat interface
-![AI chat interface](images/image-2.png)
+[![AI chat interface](images/chat.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/chat.mp4)
 
 More screenshots and demo clips: [GALLERY.md](GALLERY.md).
 

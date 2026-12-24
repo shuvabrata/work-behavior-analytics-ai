@@ -69,6 +69,10 @@ Each thumbnail links to its demo clip where one exists.
 [![Query catalog](images/query-catalog.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/query-editor.mp4)
 
 #### AI chat interface
+
+<!-- INLINE-VIDEO-TEST: replace this comment with the uploaded chat.mp4 URL -->
+
+<!-- The poster link below is kept as the control; compare it against the inline player above. -->
 [![AI chat interface](images/chat.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/chat.mp4)
 
 More screenshots and demo clips: [GALLERY.md](GALLERY.md).

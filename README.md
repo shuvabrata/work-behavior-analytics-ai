@@ -70,7 +70,7 @@ Each thumbnail links to its demo clip where one exists.
 
 #### AI chat interface
 
-<!-- INLINE-VIDEO-TEST: replace this comment with the uploaded chat.mp4 URL -->
+https://github.com/user-attachments/assets/9f880004-878a-4bc7-868b-90f550bd4088
 
 <!-- The poster link below is kept as the control; compare it against the inline player above. -->
 [![AI chat interface](images/chat.png)](https://github.com/shuvabrata/work-behavior-analytics-ai/releases/download/docs-media/chat.mp4)

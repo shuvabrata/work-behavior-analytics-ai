@@ -121,3 +121,14 @@ Issues and pull requests are welcome. Every change must keep the suite green: `p
 ## License
 
 [Apache 2.0](LICENSE).
+
+## TEMP — upload staging (removed once URLs are placed)
+
+<!--
+Drag all nine clips from Downloads\wba-inline\ onto the line below, then commit
+this branch. Order does not matter — each asset is matched to its clip by file
+size. This section is deleted once the URLs are placed.
+-->
+
+<!-- DRAG THE NINE FILES HERE -->
+

@@ -29,7 +29,7 @@
 | 1 | Rewrite `<video>` embeds as poster links (text only) | agent | **DONE** — `6aa27354` |
 | 2 | Re-shoot the screenshots on the sim stack | operator | **DONE** — `f31fcf1b`, refreshed in `214f62a5` |
 | 3 | Record the sim-stack clips | operator | **DONE** — 8 MP4s in `~/wba-demo-clips/` (includes 3h `query-editor`, added after the fact) |
-| 4 | `image-1` + the `connectors` clip on the real stack | operator | **DONE** — `image-1.png` re-shot (`214f62a5`); `connectors.mp4` recorded (1.5 MB) |
+| 4 | the `connectors.png` screenshot + the `connectors` clip on the real stack | operator | **DONE** — `connectors.png` re-shot (`214f62a5`); `connectors.mp4` recorded (1.5 MB) |
 | 5 | `gh release create docs-media` + upload the 9 MP4s | agent | **DONE** — release created; 9 assets uploaded; all 9 asset URLs return 200 |
 | 6 | Commit the docs and images | agent | **DONE** — `7bcbbb7d` (docs, plan, and index committed) |
 
@@ -38,17 +38,22 @@ and the docs are committed on `feature/readme_redo`.
 
 ### Deviations from the plan as written
 
-- `image-1.png` was re-shot **during Step 2's runs** on a real-connector stack
+- `connectors.png` was re-shot **during Step 2's runs** on a real-connector stack
   (it shows GitHub/Jira/Confluence *Configured* and both MCP servers connected),
   not deferred to Step 4 as the Step 2 text below says.
-- `image-4a.png` was added — the "Why this collaboration weight?" explain modal.
-  It is a screenshot only; it has no clip.
-- `image-10.png` is the **Graph Styling** page (`/app/settings/graph-styling`),
+- `collaboration-explain.png` was added — the "Why this collaboration weight?"
+  explain modal. It is a screenshot only; it has no clip.
+- `settings.png` is the **Graph Styling** page (`/app/settings/graph-styling`),
   not `/app/settings/runtime`.
 - `query-editor.mp4` (Step 3h) was **added after Step 3 was completed.** The docs
-  referenced the query editor only as a screenshot (`image-7.png`), never as a
-  clip, so the original 8-clip inventory did not include it. The clip is now in
+  referenced the query editor only as a screenshot (`query-editor.png`), never as
+  a clip, so the original 8-clip inventory did not include it. The clip is now in
   `GALLERY.md`; the README keeps its two hero clips.
+- **All eleven images were renamed from `image-N.png` to their page slug**
+  (`graph-explorer.png`, `ego-network.png`, …) so an image and its clip share one
+  name. The two screenshot-only images are `collaboration-explain.png` and
+  `query-catalog.png`. References in `README.md`, `GALLERY.md` and this plan use
+  the new names; earlier commits and their messages use the old ones.
 - The product was renamed "Work Behavior Analytics AI" → "**Work Behavior
   Analytics**" (`89a8878d`). The **repository** was not renamed, so the
   `shuvabrata/work-behavior-analytics-ai` URLs in the docs remain correct.
@@ -70,10 +75,11 @@ Two problems compound:
 1. **GitHub strips `<video>` tags.** GitHub's Markdown sanitizer removes them, so
    even once the files exist they will not play inline on github.com. The current
    embed syntax cannot render, whatever we host.
-2. **The committed screenshots show real data** (`images/image-*.png` depict a
-   real person id such as `github::Person::jworrell`) while any new demo clip
-   recorded on the simulation stack shows ACME data. Mixed provenance in one
-   document is visible to a reader.
+2. **The committed screenshots showed real data** (the then-named
+   `images/image-*.png` depicted a real person id such as
+   `github::Person::jworrell`) while any new demo clip recorded on the simulation
+   stack shows ACME data. Mixed provenance in one document is visible to a
+   reader.
 
 This plan resolves both: it re-shoots all screenshots on the simulated
 organization, records the eight demo clips against the same corpus, hosts the
@@ -189,18 +195,19 @@ the same change as the media, but can be prepared first.
 
 | Clip slug | Poster image |
 |---|---|
-| `graph-explorer` | `images/image-3.png` (graph traversal) |
-| `ego-network` | `images/image-5.png` (per-person ego network) |
-| `collaboration-network` | `images/image-4.png` (org collaboration network) |
-| `timeline` | `images/image-9.png` (new — see Step 2) |
-| `chat` | `images/image-2.png` |
-| `search` | `images/image-8.png` |
-| `connectors` | `images/image-1.png` |
-| `settings` | `images/image-10.png` (new — see Step 2) |
+| `graph-explorer` | `images/graph-explorer.png` (graph traversal) |
+| `ego-network` | `images/ego-network.png` (per-person ego network) |
+| `collaboration-network` | `images/collaboration-network.png` (org collaboration network) |
+| `timeline` | `images/timeline.png` (new — see Step 2) |
+| `chat` | `images/chat.png` |
+| `search` | `images/search.png` |
+| `connectors` | `images/connectors.png` |
+| `settings` | `images/settings.png` (new — see Step 2) |
 
-Note: the timeline and settings pages have **no existing screenshot**. The branch's`images/` set covers graph, ego, org, catalog, editor, chat, connectors, search —
+Note: the timeline and settings pages have **no existing screenshot**. The branch's
+`images/` set covers graph, ego, org, catalog, editor, chat, connectors, search —
 not timeline or settings. Re-shoot those two beyond the existing eight, as
-`image-9.png` and `image-10.png`.
+`timeline.png` and `settings.png`.
 
 **1b.** Replace every `<video src="videos/<slug>.mp4" controls></video>` with a
 poster link:
@@ -231,22 +238,22 @@ recording anything — do not let it appear in a clip.
 
 | File | Page | Subject |
 |---|---|---|
-| `images/image-1.png` | `/app/connectors` | index cards (**defer to Step 4** — needs the real stack) |
-| `images/image-2.png` | `/app/chat` | a completed exchange |
-| `images/image-3.png` | `/app/graph` | a graph-view catalog result |
-| `images/image-4.png` | `/app/collaboration` | org network, communities visible |
-| `images/image-4a.png` (new) | `/app/collaboration` | an edge selected with the **"Why this collaboration weight?"** explain modal open — shows the per-layer score breakdown |
-| `images/image-5.png` | `/app/collaboration/person?person=confluence::Person::8333ccf7fdeb9edc94012acc` | Ben Zhang ego |
-| `images/image-6.png` | `/app/catalog` | catalog listing |
-| `images/image-7.png` | `/app/catalog/<query>` | query editor |
-| `images/image-8.png` | `/app/search` | results for `release` |
-| `images/image-9.png` (new) | `/app/timeline?wba_ids=jira::Person::67b8176b4f61355f207c0758` | timeline lanes |
-| `images/image-10.png` (new) | `/app/settings/graph-styling` | graph-styling node-type grid with colour swatches (Settings → Graph Styling) |
+| `images/connectors.png` | `/app/connectors` | index cards (**defer to Step 4** — needs the real stack) |
+| `images/chat.png` | `/app/chat` | a completed exchange |
+| `images/graph-explorer.png` | `/app/graph` | a graph-view catalog result |
+| `images/collaboration-network.png` | `/app/collaboration` | org network, communities visible |
+| `images/collaboration-explain.png` (new) | `/app/collaboration` | an edge selected with the **"Why this collaboration weight?"** explain modal open — shows the per-layer score breakdown |
+| `images/ego-network.png` | `/app/collaboration/person?person=confluence::Person::8333ccf7fdeb9edc94012acc` | Ben Zhang ego |
+| `images/query-catalog.png` | `/app/catalog` | catalog listing |
+| `images/query-editor.png` | `/app/catalog/<query>` | query editor |
+| `images/search.png` | `/app/search` | results for `release` |
+| `images/timeline.png` (new) | `/app/timeline?wba_ids=jira::Person::67b8176b4f61355f207c0758` | timeline lanes |
+| `images/settings.png` (new) | `/app/settings/graph-styling` | graph-styling node-type grid with colour swatches (Settings → Graph Styling) |
 
-`image-4a.png` documents the **explain affordance** (`src/ui/components/collaboration_explain.py`,
+`images/collaboration-explain.png` documents the **explain affordance** (`src/ui/components/collaboration_explain.py`,
 `GET /api/v1/graph/collaboration-network/explain`) — the feature that makes a
 collaboration weight auditable. It is a screenshot only, with no corresponding
-clip, and it sits directly under `image-4.png` in both README and GALLERY.
+clip, and it sits directly under `images/collaboration-network.png` in both README and GALLERY.
 
 **Verification:** `ls -la images/` shows eleven files, all with a capture date of today.
 
@@ -353,7 +360,7 @@ Save as `query-editor.mp4`.
 **Verification:** eight MP4s recorded from this step's pages in the clips folder,
 each named exactly per the slug table above, 20–40s, no audio track.
 
-## Step 4 — Re-shoot `image-1` and record `connectors` on the real stack (operator) — ✅ DONE (`image-1.png` in `214f62a5`; `connectors.mp4` recorded)
+## Step 4 — Re-shoot `connectors.png` and record `connectors` on the real stack (operator) — ✅ DONE (`connectors.png` in `214f62a5`; `connectors.mp4` recorded)
 
 This is the one clip with a different prerequisite, done **last** so it does not
 disturb Step 3's sim corpus.
@@ -375,7 +382,7 @@ only and note the limitation in the PR — do not fake a scan result.
 2. Open `/app/connectors/github` → the configuration detail page.
 3. Trigger **Test Connection**, let Recent Actions show the result.
 4. Optionally **Run Scan** and let a real result land.
-5. Re-shoot `images/image-1.png` here (the index cards with real connectors).
+5. Re-shoot `images/connectors.png` here (the index cards with real connectors).
 
 **4e.** Return to the sim stack when done:
 `docker compose down` then `docker compose -f docker-compose.yml -f docker-compose.sim.yml up -d`

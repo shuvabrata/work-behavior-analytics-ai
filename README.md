@@ -8,8 +8,6 @@
 
 It surfaces patterns; it does not grade teams. There are no red / amber / green health scores and no judgments about the quality of a design or a decision — the framework presents what the data shows and leaves the interpretation to you.
 
-https://github.com/user-attachments/assets/f4bc9dec-e276-4a2c-a616-69aff627c18c
-
 ## What it answers
 
 - **Who works with whom?** — the de-facto teams and "glue people" that day-to-day collaboration reveals.
@@ -46,8 +44,6 @@ User-written text is scanned transiently, in memory, only to extract references 
 Built for engineering leaders, program managers, and engineering management.
 
 **Stack:** Python · FastAPI · Dash · Neo4j · PostgreSQL · RabbitMQ · Elasticsearch · Keycloak — all self-hosted via Docker Compose.
-
-https://github.com/user-attachments/assets/23ae92cb-795d-4c7b-9aef-6303306ce3ae
 
 ## Demo clips
 

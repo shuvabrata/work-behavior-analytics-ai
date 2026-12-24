@@ -20,7 +20,8 @@
 - **Depends on**: PR #424 / branch `feature/readme_redo` (the reworked docs)
 - **Category**: documentation / demo media
 - **Planned at**: commit `edfa0e57`, 2026-12-07
-- **Last updated**: 2026-12-24 — Steps 1–5 complete. All 9 clips live on the `docs-media` release; every doc link resolves. Step 6 (commit) remains.
+- **Last updated**: 2026-12-24 — Steps 1–6 complete. All 9 clips play inline from
+  GitHub `user-attachments`; the `docs-media` release was deleted as unreferenced.
 
 ### Progress tracker — read this first
 
@@ -30,11 +31,11 @@
 | 2 | Re-shoot the screenshots on the sim stack | operator | **DONE** — `f31fcf1b`, refreshed in `214f62a5` |
 | 3 | Record the sim-stack clips | operator | **DONE** — 8 MP4s in `~/wba-demo-clips/` (includes 3h `query-editor`, added after the fact) |
 | 4 | the `connectors.png` screenshot + the `connectors` clip on the real stack | operator | **DONE** — `connectors.png` re-shot (`214f62a5`); `connectors.mp4` recorded (1.5 MB) |
-| 5 | `gh release create docs-media` + upload the 9 MP4s | agent | **DONE** — release created; 9 assets uploaded; all 9 asset URLs return 200 |
+| 5 | `gh release create docs-media` + upload the 9 MP4s | agent | **SUPERSEDED** — the release was created and used, then deleted once the clips moved to `user-attachments` (see deviations) |
 | 6 | Commit the docs and images | agent | **DONE** — `7bcbbb7d` (docs, plan, and index committed) |
 
-**All steps complete.** The `docs-media` release is live, every doc link resolves,
-and the docs are committed on `feature/readme_redo`.
+**All steps complete.** The nine clips play inline from GitHub `user-attachments`,
+every doc link resolves, and the docs are committed.
 
 ### Deviations from the plan as written
 
@@ -60,7 +61,7 @@ and the docs are committed on `feature/readme_redo`.
   assets with `content-disposition: attachment`. GitHub renders an inline
   `<video>` only for `https://github.com/user-attachments/assets/<uuid>`, so the
   nine clips were re-uploaded there and the docs now embed bare player URLs. The
-  `docs-media` release still exists but is no longer referenced.
+  `docs-media` release was deleted once nothing referenced it.
 - **Every clip was re-encoded** with its poster image prepended as a 1-second
   opening frame, because a player's static state is its first frame and every
   clip opened on the same page. `graph-explorer.mp4` and

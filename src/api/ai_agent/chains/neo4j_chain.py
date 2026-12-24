@@ -309,7 +309,6 @@ def query_neo4j_with_chain(
         # For non-OpenAI providers, we'd need a different LangChain integration
         llm = ChatOpenAI(
             model=provider.default_model,
-            temperature=0,
             openai_api_key=settings.OPENAI_API_KEY,  # type: ignore[call-arg]
         )
         

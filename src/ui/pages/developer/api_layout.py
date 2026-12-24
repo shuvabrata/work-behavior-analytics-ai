@@ -85,7 +85,7 @@ def get_api_layout() -> html.Div:
         [
             create_page_header(
                 [("Developer", "/app/developer"), ("REST API", None)],
-                "Interactive documentation for the Work Behavior Analytics AI REST API.",
+                "Interactive documentation for the Work Behavior Analytics REST API.",
             ),
             html.Div(
                 dbc.Row(

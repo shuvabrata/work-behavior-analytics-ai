@@ -1,7 +1,7 @@
 """OpenAI LLM Provider implementation.
 
 This module implements the LLM provider interface for OpenAI's API,
-supporting models like GPT-4o and GPT-5.
+supporting models like GPT-4o and the GPT-6 family.
 """
 
 import json
@@ -23,14 +23,15 @@ class OpenAIProvider(LLMProvider):
     This provider uses the OpenAI API for chat completions and supports
     native token counting via tiktoken.
     
-    Supported models: gpt-3.5-turbo, gpt-4, gpt-4-turbo, gpt-4o, gpt-5 variants
+    Supported models: gpt-3.5-turbo, gpt-4, gpt-4-turbo, gpt-4o, gpt-6 variants
     """
     
     # Supported OpenAI models
     SUPPORTED_MODELS = {
-        "gpt-5",
-        "gpt-5-mini",
-        "gpt-5-nano",
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna",
         "gpt-3.5-turbo",
         "gpt-4",
         "gpt-4-turbo",
@@ -55,7 +56,7 @@ class OpenAIProvider(LLMProvider):
         openai.api_key = api_key
         self._api_key = api_key
         self._client = openai.OpenAI(api_key=api_key)
-        self._default_model = os.getenv("LLM_MODEL", "gpt-5")
+        self._default_model = os.getenv("LLM_MODEL", "gpt-6-luna")
         logger.info(f"OpenAI provider initialized with model: {self._default_model}")
     
     @property
@@ -108,7 +109,6 @@ class OpenAIProvider(LLMProvider):
                 "model": model_to_use,
                 "instructions": instructions,
                 "input": input_text,
-                "temperature": 0,
             }
             if max_output_tokens is not None:
                 request_kwargs["max_output_tokens"] = max_output_tokens

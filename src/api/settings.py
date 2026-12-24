@@ -52,7 +52,7 @@ class ApiSettings(UISettings):
 
     # LLM configuration (provider-agnostic)
     LLM_PROVIDER: str = "openai"
-    LLM_MODEL: str = "gpt-5"
+    LLM_MODEL: str = "gpt-6-luna"
     MAX_TOKENS: int = 16000
     OPENAI_API_KEY: str = ""
     OPENAI_API_URL: str = "https://api.openai.com/v1/chat/completions"

@@ -93,7 +93,7 @@ class RuntimeSnapshotResponse(BaseModel):
     FF_NEO4J_USE_PROVIDER_PIPELINE: bool
     # ── AI / LLM ──────────────────────────────────────────────────────
     LLM_PROVIDER: str = "openai"
-    LLM_MODEL: str = "gpt-5"
+    LLM_MODEL: str = "gpt-6-luna"
     MAX_TOKENS: int = 16000
     GITHUB_MCP_ENABLED: bool = False
     ATLASSIAN_MCP_ENABLED: bool = False

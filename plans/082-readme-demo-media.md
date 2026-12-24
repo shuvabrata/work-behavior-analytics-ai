@@ -31,12 +31,10 @@
 | 3 | Record the sim-stack clips | operator | **DONE** — 8 MP4s in `~/wba-demo-clips/` (includes 3h `query-editor`, added after the fact) |
 | 4 | `image-1` + the `connectors` clip on the real stack | operator | **DONE** — `image-1.png` re-shot (`214f62a5`); `connectors.mp4` recorded (1.5 MB) |
 | 5 | `gh release create docs-media` + upload the 9 MP4s | agent | **DONE** — release created; 9 assets uploaded; all 9 asset URLs return 200 |
-| 6 | Commit the docs and images | agent | **NOT STARTED** — steps 1–2 already committed; `GALLERY.md` + `plans/` still uncommitted |
+| 6 | Commit the docs and images | agent | **DONE** — `7bcbbb7d` (docs, plan, and index committed) |
 
-**Do this next: Step 6** (commit `GALLERY.md`, `plans/082-readme-demo-media.md`, `plans/README.md`).
-
-**No longer a blocker:** the `docs-media` release now exists and every poster link
-resolves. Verified 2026-12-24 — all nine asset URLs return HTTP 200.
+**All steps complete.** The `docs-media` release is live, every doc link resolves,
+and the docs are committed on `feature/readme_redo`.
 
 ### Deviations from the plan as written
 
@@ -416,11 +414,11 @@ gh release upload docs-media \
 Filenames must match the slugs exactly — the doc links are
 `.../releases/download/docs-media/<slug>.mp4`.
 
-**Verification:** `gh release view docs-media` lists eight `.mp4` assets.
+**Verification:** `gh release view docs-media` lists nine `.mp4` assets.
 
-## Step 6 — Commit (agent) — ⬜ NOT STARTED (steps 1–2 already committed; worktree clean)
+## Step 6 — Commit (agent) — ✅ DONE (`7bcbbb7d`)
 
-`images/` (ten files, overwritten/in-place), `README.md`, `GALLERY.md`. Commit
+`images/` (eleven files, overwritten/in-place), `README.md`, `GALLERY.md`. Commit
 message: plain imperative, e.g. `README demo media: re-shot screenshots and demo clips`.
 
 Do **not** commit the MP4s to the repository — they live as release assets only.

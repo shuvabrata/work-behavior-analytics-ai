@@ -130,5 +130,41 @@ this branch. Order does not matter — each asset is matched to its clip by file
 size. This section is deleted once the URLs are placed.
 -->
 
-<!-- DRAG THE NINE FILES HERE -->
+
+
+https://github.com/user-attachments/assets/8dd7e415-7858-4861-802f-0aef3016d4ef
+
+
+
+https://github.com/user-attachments/assets/3408f73b-8c4f-456d-a4de-7dd60cfcc2d6
+
+
+
+https://github.com/user-attachments/assets/dd26eefe-9b8e-4070-8bde-0479b3d24085
+
+
+
+https://github.com/user-attachments/assets/8663ec4d-7823-4b05-873e-ebf96bd2d440
+
+
+
+https://github.com/user-attachments/assets/f4bc9dec-e276-4a2c-a616-69aff627c18c
+
+
+
+https://github.com/user-attachments/assets/23ae92cb-795d-4c7b-9aef-6303306ce3ae
+
+
+
+https://github.com/user-attachments/assets/dba6e583-9363-4147-88ce-21c58aa24b5a
+
+
+
+https://github.com/user-attachments/assets/b79c27d0-2486-423a-aed1-5cfb2c8e30f3
+
+
+
+https://github.com/user-attachments/assets/96152894-bb38-4932-8fc0-ba3347adb5b5
+
+
 
